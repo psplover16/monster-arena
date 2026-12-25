@@ -15,6 +15,7 @@ const TIERS: Array = ["weak", "lesser", "strong", "boss"]
 const ROLES: Array = [
 	"melee", "ranged", "tank", "assassin", "healer",
 	"mage", "charger", "bomber", "brute", "boss",
+	"ghost", "elite", "sniper", "turret",
 ]
 
 static func load_from(path: String) -> Dictionary:

@@ -31,7 +31,7 @@ func run(h) -> void:
 		if modes[i] == "demo_single":
 			h.eq(int(r["tickets"]), 1, "T13 demo single ticket")
 	# Balance sim: family pairings, duration target 60-90 avg
-	var sim := Flow.balance_sim(monsters, params, 24, 4242)
+	var sim := Flow.balance_sim(monsters, params, 6, 4242)
 	h.check(sim["matches"] >= 72, "T13 balance sim matches run")
 	h.check(sim["avg_duration"] >= 40.0 and sim["avg_duration"] <= 120.0,
 		"T13 avg duration sane (actual=%.1f)" % sim["avg_duration"])

@@ -1,7 +1,8 @@
 extends RefCounted
 ## Full auto-battle simulation (SDD §5.4): integrates movement/targeting
-## (combat.gd), skills/AI/AOE (skills.gd), summons (summon.gd) and Demo
-## family skills (family_skills.gd). Fixed tick 20/s, seeded RNG stream,
+## (combat.gd), skills/AI/AOE (skills.gd), summons (summon.gd) and all
+## 11 families' racial skills (family_skills.gd, SDD §16.7).
+## Fixed tick 20/s, seeded RNG stream,
 ## simulation only - no rendering dependency, same seed replays same fight.
 ##
 ## Squad model: HP pool = unit HP x count; damage output = unit atk x
@@ -97,7 +98,8 @@ static func _cell_pos(side: int, cell: Vector2i) -> Vector2:
 	return Vector2(3.0 + CENTER_GAP + float(3 - cell.x), float(cell.y))
 
 static func _make_unit(monster: Dictionary, side: int, squad_id: int,
-		cell: Vector2i, board, hidden_state: String = "") -> Dictionary:
+		cell: Vector2i, board, hidden_state: String = "",
+		is_night: bool = false) -> Dictionary:
 	var squad: Dictionary = board.get_squad(squad_id)
 	var role := str(monster["role"])
 	var unit := {
@@ -137,8 +139,9 @@ static func _make_unit(monster: Dictionary, side: int, squad_id: int,
 		"attack_ready_at": 0.0,
 		"is_reinforcement": bool(squad["is_reinforcement"]),
 		"joined_at": float(squad["joined_at"]),
+		"monster": monster,
 	}
-	FamilySkills.init_state(unit, 0.0)
+	FamilySkills.init_state(unit, 0.0, is_night)
 	# Hidden state applies for real in battle (SDD 15.1) even though
 	# the bookmaker odds never saw it.
 	HiddenState.apply_to_unit(unit, hidden_state)
@@ -156,6 +159,8 @@ static func _atk_bonus(unit: Dictionary, now: float) -> float:
 	var bonus := 0.0
 	if now < float(unit.get("atk_buff_until", -1.0)):
 		bonus += float(unit.get("atk_buff", 0.0))
+	if FamilySkills.overload_active(unit, now):
+		bonus += FamilySkills.OVERLOAD_BONUS
 	return bonus
 
 static func _snapshot(units: Array, now: float, weather: String = "") -> Dictionary:
@@ -168,16 +173,23 @@ static func _snapshot(units: Array, now: float, weather: String = "") -> Diction
 			"pos": u["pos"], "hp": float(u["hp"]),
 			"max_hp": float(u["max_hp"]), "alive": bool(u["alive"]),
 			"synergy_bonus": float(u.get("synergy_bonus", 0.0)),
-			"hidden_state": str(u.get("hidden_state", ""))})
+			"hidden_state": str(u.get("hidden_state", "")),
+			"moon_shield": float(u.get("moon_shield", 0.0)),
+			"star_marks": int(u.get("star_marks", 0)),
+			"untargetable": bool(u.get("untargetable", false))})
 	return {"at": now, "units": us, "weather": weather}
 
 ## team entries: [{monster, cell}] per side. opts: seed, weather,
-## card_effects (intervention_cards effects; each takes effect at its
-## starts_at - the play animation already elapsed before that).
+## period (day/night traits), goblin_blade / small_slime monster
+## dicts for summons, card_effects (intervention_cards effects;
+## each takes effect at its starts_at - the play animation already
+## elapsed before that).
 static func run_battle(team_a: Array, team_b: Array,
 		opts: Dictionary = {}) -> Dictionary:
 	var seed_value := int(opts.get("seed", 1))
 	var weather := str(opts.get("weather", "none"))
+	var period := str(opts.get("period", "morning"))
+	var is_night := period in ["dusk", "night", "midnight"]
 	# Provisional calibration knob (SDD §17: attack interval undecided).
 	var interval_mult := float(opts.get("attack_interval_mult", 1.0))
 	var rngs = RngStreams.new(seed_value)
@@ -195,7 +207,8 @@ static func run_battle(team_a: Array, team_b: Array,
 			if not placed.get("ok", false):
 				continue
 			var unit := _make_unit(monster, side, int(placed["id"]), cell,
-				boards[side], str(entry.get("hidden_state", "")))
+				boards[side], str(entry.get("hidden_state", "")),
+				is_night)
 			unit["attack_interval"] = float(unit["attack_interval"]) * interval_mult
 			unit["skill_damage_mult"] = float(opts.get("skill_damage_mult", 1.0))
 			unit["heal_mult_scale"] = float(opts.get("heal_mult_scale", 1.0))
@@ -210,7 +223,10 @@ static func run_battle(team_a: Array, team_b: Array,
 	var pending: Array = []  # {resolve_at, caster_id, shape, target_id, center, dir}
 	# Intervention cards: scheduled effects + mutable weather.
 	var card_ctx := {"effects": (opts.get("card_effects", []) as Array).duplicate(true),
-		"weather": weather, "applied_specials": {}}
+		"weather": weather, "applied_specials": {},
+		"period": period, "is_night": is_night,
+		"hellfire_grounds": [],
+		"small_slime": opts.get("small_slime", {})}
 	weather = str(card_ctx["weather"])
 	var synergy_dirty_at := -1.0
 	var now := 0.0
@@ -226,11 +242,21 @@ static func run_battle(team_a: Array, team_b: Array,
 		_apply_due_card_effects(units, pending, card_ctx, now, events)
 		weather = str(card_ctx["weather"])
 		_refresh_card_unit_stats(units, card_ctx, now)
-		# Family timers + triggers (roar / transform / horn).
-		for unit in units:
+		# Family timers + triggers (roar / transform / horn / Batch D).
+		for unit in units.duplicate():
 			if not unit["alive"]:
 				continue
 			FamilySkills.update(unit, now)
+			if FamilySkills.overload_if_needed(unit, now):
+				events.append({"type": "overload",
+					"unit_id": unit["id"], "at": now})
+			if FamilySkills.rift_if_needed(unit, units, now):
+				events.append({"type": "rift",
+					"unit_id": unit["id"], "at": now})
+			_maybe_split(unit, boards, units, by_id, now, events,
+				card_ctx)
+			_maybe_king_summon(unit, boards, units, by_id, now,
+				events, card_ctx)
 			if FamilySkills.roar_if_needed(unit, units, now):
 				events.append({"type": "roar", "unit_id": unit["id"], "at": now})
 				_interrupt_casts(unit, pending, now)
@@ -241,11 +267,14 @@ static func run_battle(team_a: Array, team_b: Array,
 					boards[int(unit["side"])], int(unit["squad_id"]), blade,
 					now, Vector2i(1, 0) if int(unit["side"]) == 0 else Vector2i(-1, 0)):
 				events.append({"type": "horn", "unit_id": unit["id"], "at": now})
-				_apply_horn_result(unit, blade, boards, units, by_id, now)
+				_apply_summon_result(unit, blade, boards, units, by_id,
+					now, card_ctx)
 				synergy_dirty_at = now + 3.0
 		if synergy_dirty_at >= 0.0 and now >= synergy_dirty_at:
 			_recompute_synergy(units, boards, now)
 			synergy_dirty_at = -1.0
+		_periodic_family_damage(units, now, events, boards, rng,
+			weather, card_ctx)
 		# Resolve pending skills whose telegraph/windup finished.
 		var still_pending: Array = []
 		for cast in pending:
@@ -276,6 +305,8 @@ static func run_battle(team_a: Array, team_b: Array,
 		"duration": minf(now, TIMEOUT),
 		"events": events,
 		"final_weather": str(card_ctx["weather"]),
+		"period": period,
+		"hellfire_grounds": card_ctx["hellfire_grounds"],
 		"units": units,
 		"snapshots": snapshots,
 	}
@@ -296,14 +327,23 @@ static func _interrupt_casts(roarer: Dictionary, pending: Array,
 		if int(cast["caster_side"]) != int(roarer["side"]):
 			cast["interrupted"] = true
 
-static func _apply_horn_result(caller: Dictionary, blade: Dictionary,
-		boards: Array, units: Array, by_id: Dictionary, now: float) -> void:
-	var res: Dictionary = caller.get("horn_result", {})
+## Materialise a Summon.try_summon result (horn / split / king) as a
+## battle unit. `flags` overrides unit fields (e.g. split copies
+## cannot split again; king-summoned slimes can).
+static func _apply_summon_result(caller: Dictionary, monster: Dictionary,
+		boards: Array, units: Array, by_id: Dictionary, now: float,
+		card_ctx: Dictionary = {}, res_override: Dictionary = {},
+		flags: Dictionary = {}) -> void:
+	var res: Dictionary = res_override if not res_override.is_empty() \
+		else caller.get("horn_result", {})
 	var side := int(caller["side"])
 	var board = boards[side]
 	if res.get("mode", "") == "new_squad":
-		var unit := _make_unit(blade, side, int(res["squad_id"]),
-			res["cell"], board)
+		var unit := _make_unit(monster, side, int(res["squad_id"]),
+			res["cell"], board, "",
+			bool(card_ctx.get("is_night", false)))
+		for k in flags:
+			unit[k] = flags[k]
 		unit["joined_at"] = now
 		unit["attack_interval"] = float(caller["attack_interval"])
 		unit["skill_damage_mult"] = float(caller.get("skill_damage_mult", 1.0))
@@ -319,6 +359,125 @@ static func _apply_horn_result(caller: Dictionary, blade: Dictionary,
 			target["hp"] = float(target["hp"]) + float(added) * float(target["unit_hp"])
 			target["max_hp"] = float(target["max_hp"]) + float(added) * float(target["unit_hp"])
 
+
+static func _front_dir(side: int) -> Vector2i:
+	return Vector2i(1, 0) if side == 0 else Vector2i(-1, 0)
+
+static func _small_slime_monster(units: Array,
+		card_ctx: Dictionary) -> Dictionary:
+	var m: Dictionary = card_ctx.get("small_slime", {})
+	if not m.is_empty():
+		return m
+	for u in units:
+		if str(u.get("monster_id", "")) == "small_slime":
+			return u.get("monster", {})
+	return {}
+
+## Slime split: HP<50% once, full copy squad occupying a cell.
+## No empty neighbour and no same-type merge target = split fails
+## this tick and retries later (not consumed).
+static func _maybe_split(unit: Dictionary, boards: Array,
+		units: Array, by_id: Dictionary, now: float, events: Array,
+		card_ctx: Dictionary) -> void:
+	if not FamilySkills.split_ready(unit):
+		return
+	var monster: Dictionary = unit.get("monster", {})
+	if monster.is_empty():
+		return
+	var side := int(unit["side"])
+	var res: Dictionary = Summon.try_summon(boards[side],
+		int(unit["squad_id"]), monster, int(unit["full_count"]), now,
+		_front_dir(side))
+	if not res.get("triggered", false):
+		return
+	unit["split_used"] = true
+	_apply_summon_result(unit, monster, boards, units, by_id, now,
+		card_ctx, res, {"can_split": false, "split_used": true})
+	events.append({"type": "split", "unit_id": unit["id"], "at": now,
+		"mode": str(res.get("mode", ""))})
+
+## Slime king: every 15s spend 10% max HP, summon 5 small slimes
+## in one cell (they can split; the king never splits). Skips while
+## HP would not cover the cost; refunds and retries in 1s when the
+## board cannot take the squad.
+static func _maybe_king_summon(unit: Dictionary, boards: Array,
+		units: Array, by_id: Dictionary, now: float, events: Array,
+		card_ctx: Dictionary) -> void:
+	if str(unit.get("monster_id", "")) != "slime_king":
+		return
+	if now < float(unit.get("king_summon_at", 15.0)):
+		return
+	var cost := float(unit["max_hp"]) \
+		* FamilySkills.SLIME_KING_HP_COST_RATIO
+	if float(unit["hp"]) <= cost:
+		unit["king_summon_at"] = now + 1.0
+		return
+	var slime := _small_slime_monster(units, card_ctx)
+	if slime.is_empty():
+		unit["king_summon_at"] = now + 1.0
+		return
+	unit["hp"] = float(unit["hp"]) - cost
+	var side := int(unit["side"])
+	var res: Dictionary = Summon.try_summon(boards[side],
+		int(unit["squad_id"]), slime,
+		FamilySkills.SLIME_KING_SUMMON_COUNT, now, _front_dir(side))
+	if not res.get("triggered", false):
+		unit["hp"] = float(unit["hp"]) + cost
+		unit["king_summon_at"] = now + 1.0
+		return
+	unit["king_summon_at"] = now \
+		+ FamilySkills.SLIME_KING_SUMMON_SECONDS
+	_apply_summon_result(unit, slime, boards, units, by_id, now,
+		card_ctx, res, {"can_split": true})
+	events.append({"type": "king_summon", "unit_id": unit["id"],
+		"at": now, "mode": str(res.get("mode", ""))})
+
+## Per-tick family damage: vampire daylight drain, lava burn aura,
+## demon hellfire grounds. All go through apply_incoming (bubble /
+## moon shield / invulnerable windows apply) and can kill.
+static func _periodic_family_damage(units: Array, now: float,
+		events: Array, boards: Array, rng: RandomNumberGenerator,
+		weather: String, card_ctx: Dictionary) -> void:
+	var is_night := bool(card_ctx.get("is_night", false))
+	var grounds: Array = card_ctx.get("hellfire_grounds", [])
+	# Expire grounds lazily.
+	for i in range(grounds.size() - 1, -1, -1):
+		if now >= float(grounds[i]["expires_at"]):
+			grounds.remove_at(i)
+	for unit in units.duplicate():
+		if not unit["alive"]:
+			continue
+		var drain := FamilySkills.daylight_drain_per_sec(unit,
+			is_night) * DT
+		if drain > 0.0:
+			_apply_hp_loss(unit,
+				FamilySkills.apply_incoming(unit, drain, now),
+				now, events, boards, units, rng, weather, card_ctx)
+		if not unit["alive"]:
+			continue
+		var burn := FamilySkills.hellfire_dps_at(grounds, unit,
+			now) * DT
+		if burn > 0.0:
+			_apply_hp_loss(unit,
+				FamilySkills.apply_incoming(unit, burn, now),
+				now, events, boards, units, rng, weather, card_ctx)
+	for src in units.duplicate():
+		if not src["alive"]:
+			continue
+		var aura := FamilySkills.lava_aura_dps(src) \
+			* _output_ratio(src) * DT
+		if aura <= 0.0:
+			continue
+		for unit in units.duplicate():
+			if not unit["alive"] or int(unit["side"]) == int(src["side"]):
+				continue
+			if (src["pos"] as Vector2).distance_to(unit["pos"]) \
+					> FamilySkills.LAVA_AURA_RADIUS:
+				continue
+			_apply_hp_loss(unit,
+				FamilySkills.apply_incoming(unit, aura, now),
+				now, events, boards, units, rng, weather, card_ctx)
+
 static func _unit_act(unit: Dictionary, units: Array, by_id: Dictionary,
 		pending: Array, rng: RandomNumberGenerator, weather: String,
 		now: float, events: Array, boards: Array,
@@ -333,8 +492,8 @@ static func _unit_act(unit: Dictionary, units: Array, by_id: Dictionary,
 		return
 	if Skills.is_casting(unit["skill_state"], now):
 		return  # standing still during telegraph/windup
-	if now < float(unit.get("transform_until", -1.0)):
-		return  # transform animation: cannot act
+	if FamilySkills.cannot_act(unit, now):
+		return  # transform / rift / rebirth animation: cannot act
 	# Dodge enemy telegraphs first.
 	for cast in pending:
 		if int(cast["caster_side"]) != int(unit["side"]) \
@@ -376,7 +535,12 @@ static func _unit_act(unit: Dictionary, units: Array, by_id: Dictionary,
 		return
 	if now < float(unit["attack_ready_at"]):
 		return
-	unit["attack_ready_at"] = now + float(unit["attack_interval"])
+	var interval := float(unit["attack_interval"])
+	if FamilySkills.overload_active(unit, now):
+		interval /= 1.0 + FamilySkills.OVERLOAD_BONUS
+	if Combat.has_status(unit, "slow", now):
+		interval /= 0.7  # mucus slow: attack speed -30% too
+	unit["attack_ready_at"] = now + interval
 	_deal_damage(unit, target, 1.0, rng, weather, now, events, boards, units, card_ctx)
 
 static func _card_bonus(card_ctx: Dictionary, side: int, attr: String,
@@ -394,6 +558,9 @@ static func _refresh_card_unit_stats(units: Array, card_ctx: Dictionary,
 		unit["speed"] = Combat.card_adjusted_speed(
 			float(unit.get("base_speed", unit["speed"])),
 			_card_bonus(card_ctx, side, "speed", now))
+		if FamilySkills.overload_active(unit, now):
+			unit["speed"] = float(unit["speed"]) \
+				* (1.0 + FamilySkills.OVERLOAD_BONUS)
 		unit["tenacity_pct"] = Combat.card_adjusted_tenacity_pct(
 			float(unit.get("base_tenacity_pct", unit["tenacity_pct"])),
 			_card_bonus(card_ctx, side, "tenacity", now))
@@ -495,15 +662,66 @@ static func _deal_damage(attacker: Dictionary, defender: Dictionary,
 			_card_bonus(card_ctx, int(defender["side"]), "defense",
 				now))})
 	var actual := FamilySkills.apply_incoming(defender, raw, now)
-	_apply_hp_loss(defender, actual, now, events, boards, units, rng, weather)
+	_apply_hp_loss(defender, actual, now, events, boards, units, rng,
+		weather, card_ctx)
+	# --- on-hit family effects (hit landed, even if shield ate it) ---
+	var atk_family := str(attacker.get("family", ""))
+	if atk_family == "vampire" and actual > 0.0 and attacker["alive"]:
+		var heal := actual * FamilySkills.lifesteal_rate(attacker, now)
+		attacker["hp"] = minf(float(attacker["max_hp"]),
+			float(attacker["hp"]) + heal)
+	if atk_family == "demon":
+		FamilySkills.hellfire_upsert(
+			card_ctx.get("hellfire_grounds", []), defender["pos"],
+			atk_side, float(attacker["atk"]) * _output_ratio(attacker)
+				* FamilySkills.HELLFIRE_DPS_RATIO, now)
+	if atk_family == "slime" and defender["alive"]:
+		Combat.apply_status(defender, "slow",
+			FamilySkills.SLIME_SLOW_SECONDS, now)
+	if atk_family == "void" and defender["alive"]:
+		var eff_atk := float(attacker["atk"]) * _output_ratio(attacker) \
+			* float(attacker.get("atk_mult", 1.0))
+		if FamilySkills.add_star_mark(defender, eff_atk, now):
+			events.append({"type": "star_burst",
+				"unit_id": defender["id"], "at": now})
+			var burst_raw: float = Combat.compute_damage({
+				"atk": eff_atk,
+				"skill_mult": FamilySkills.STAR_BURST_RATIO,
+				"synergy_bonus": float(attacker["synergy_bonus"]),
+				"counter_bonus": Power.counter_bonus(
+					str(attacker["element"]), str(defender["element"])),
+				"weather_bonus": Power.weather_bonus(
+					str(attacker["element"]), weather),
+				"other_bonus": _atk_bonus(attacker, now)
+					+ HiddenState.damage_bonus(attacker),
+				"crit": false, "crit_damage_pct": 150.0,
+				"defense": float(defender["def"])})
+			_apply_hp_loss(defender,
+				FamilySkills.apply_incoming(defender, burst_raw, now),
+				now, events, boards, units, rng, weather, card_ctx)
+	# Reflect (lava armor / thorn guard) vs melee attackers; reflect
+	# damage itself never reflects again.
+	var reflect := FamilySkills.reflect_amount(defender, actual,
+		attacker)
+	if reflect > 0.0 and attacker["alive"]:
+		_apply_hp_loss(attacker,
+			FamilySkills.apply_incoming(attacker, reflect, now),
+			now, events, boards, units, rng, weather, card_ctx)
 
 static func _apply_hp_loss(unit: Dictionary, amount: float, now: float,
 		events: Array, boards: Array, units: Array,
-		rng: RandomNumberGenerator, weather: String) -> void:
+		rng: RandomNumberGenerator, weather: String,
+		card_ctx: Dictionary = {}) -> void:
 	if amount <= 0.0 or not unit["alive"]:
 		return
 	unit["hp"] = maxf(0.0, float(unit["hp"]) - amount)
 	if float(unit["hp"]) > 0.0:
+		return
+	# Undead rebirth intercepts death (no death/chest event).
+	if FamilySkills.try_rebirth(unit, now,
+			bool(card_ctx.get("is_night", false))):
+		events.append({"type": "rebirth", "unit_id": unit["id"],
+			"monster_id": unit["monster_id"], "at": now})
 		return
 	unit["alive"] = false
 	boards[int(unit["side"])].damage_squad(int(unit["squad_id"]), 999999.0)
@@ -526,7 +744,8 @@ static func _apply_hp_loss(unit: Dictionary, amount: float, now: float,
 				"other_bonus": HiddenState.damage_bonus(unit), "crit": false,
 				"crit_damage_pct": 150.0, "defense": float(v["def"])})
 			var actual := FamilySkills.apply_incoming(v, raw, now)
-			_apply_hp_loss(v, actual, now, events, boards, units, rng, weather)
+			_apply_hp_loss(v, actual, now, events, boards, units, rng,
+				weather, card_ctx)
 
 static func _resolve_cast(cast: Dictionary, units: Array, by_id: Dictionary,
 		rng: RandomNumberGenerator, weather: String, now: float,
@@ -549,6 +768,21 @@ static func _resolve_cast(cast: Dictionary, units: Array, by_id: Dictionary,
 			if u["alive"] and int(u["side"]) == int(caster["side"]):
 				u["atk_buff"] = TEAM_BUFF_ATK
 				u["atk_buff_until"] = now + TEAM_BUFF_SECONDS
+		return
+	if shape == "team_blood":
+		for u in units:
+			if u["alive"] and int(u["side"]) == int(caster["side"]):
+				u["blood_domain_until"] = now \
+					+ FamilySkills.BLOOD_DOMAIN_SECONDS
+		events.append({"type": "blood_domain",
+			"unit_id": caster["id"], "at": now})
+		return
+	if shape == "ally_rebirth":
+		var t: Dictionary = by_id.get(int(cast["target_id"]), {})
+		if not t.is_empty() and FamilySkills.grant_rebirth(t):
+			events.append({"type": "grant_rebirth",
+				"unit_id": caster["id"], "target_id": t["id"],
+				"at": now})
 		return
 	if Skills.is_heal(shape):
 		var heal_amount := float(caster["atk"]) * HEAL_MULT \
@@ -617,7 +851,8 @@ static func run_demo_battle(seed_value: int, by_id: Dictionary,
 			team.append({"monster": monster, "cell": cells[i]})
 		teams.append(team)
 	var battle_opts := {"seed": seed_value, "weather": "none",
-		"goblin_blade": by_id.get("goblin_blade", {})}
+		"goblin_blade": by_id.get("goblin_blade", {}),
+		"small_slime": by_id.get("small_slime", {})}
 	for k in opts:
 		battle_opts[k] = opts[k]
 	return run_battle(teams[0], teams[1], battle_opts)

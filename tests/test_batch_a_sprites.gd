@@ -1,5 +1,5 @@
 extends RefCounted
-## Batch A art integration: 33 Demo monsters all mapped to an idle sprite
+## Batch A/D art integration: 112 monsters all mapped to an idle sprite
 ## strip that exists on disk, decodes, loads as a texture, and animates
 ## within bounds; unknown ids fall back (null) to the colour circle.
 const SpriteView = preload("res://scripts/sprite_view.gd")
@@ -9,8 +9,8 @@ const MonsterData = preload("res://scripts/monster_data.gd")
 func run(h) -> void:
 	var monsters: Array = MonsterData.load_from(
 		"res://data/monsters.json")["monsters"]
-	h.eq(monsters.size(), 33, "BatchA 33 demo monsters")
-	h.eq(SpriteView.MONSTER_IDS.size(), 33, "BatchA mapping has 33 entries")
+	h.eq(monsters.size(), 112, "BatchA/D 112 monsters")
+	h.eq(SpriteView.MONSTER_IDS.size(), 112, "BatchA/D mapping has 112 entries")
 
 	var total_bytes := 0
 	for m in monsters:

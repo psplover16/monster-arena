@@ -104,8 +104,10 @@ func run(h) -> void:
 	h.approx(float(crits) / 100.0, 25.0, 1.0, "T3 crit rate 25%% +/-1%% over 10000 (got %.2f%%)" % (float(crits) / 100.0))
 
 	# --- 4.3 additive damage formula ---
-	h.approx(Power.counter_bonus("fire", "wood"), 0.15, 0.0001, "T3 fire counters wood +15%")
-	h.approx(Power.counter_bonus("wood", "fire"), -0.05, 0.0001, "T3 wood into fire -5%")
+	h.approx(Power.counter_bonus("fire", "metal"), 0.15, 0.0001, "T3 fire counters metal +15% (five-element ring)")
+	h.approx(Power.counter_bonus("metal", "fire"), -0.05, 0.0001, "T3 metal into fire -5%")
+	h.approx(Power.counter_bonus("fire", "wood"), 0.0, 0.0001, "T3 fire does NOT counter wood (Demo extra removed, Batch D)")
+	h.approx(Power.counter_bonus("wood", "fire"), 0.0, 0.0001, "T3 wood into fire 0 (generation, not counter)")
 	h.approx(Power.counter_bonus("neutral", "fire"), 0.0, 0.0001, "T3 neutral counter always 0")
 	h.approx(Power.counter_bonus("fire", "neutral"), 0.0, 0.0001, "T3 vs neutral counter always 0")
 	h.approx(Power.weather_bonus("fire", "sunny"), 0.05, 0.0001, "T3 sunny fire +5%")
@@ -113,7 +115,7 @@ func run(h) -> void:
 	h.approx(Power.weather_bonus("neutral", "sunny"), 0.0, 0.0001, "T3 neutral weather 0")
 	var dmg: float = Combat.compute_damage({
 		"atk": 100.0, "skill_mult": 1.0, "synergy_bonus": 0.10,
-		"counter_bonus": Power.counter_bonus("fire", "wood"),
+		"counter_bonus": Power.counter_bonus("fire", "metal"),
 		"weather_bonus": Power.weather_bonus("fire", "sunny"),
 		"crit": false, "crit_damage_pct": 150.0, "defense": 0.0})
 	h.approx(dmg, 130.0, 0.001, "T3 additive: 100*(1+10+15+5)% = 130")

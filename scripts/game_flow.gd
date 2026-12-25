@@ -21,7 +21,24 @@ const WEATHER_NAMES := {"sunny": "大晴天", "rain": "雨天", "fog": "霧天",
 	"thunderstorm": "雷暴", "wind": "強風"}
 const PERIOD_NAMES := {"dawn": "清晨", "morning": "早上", "noon": "中午",
 	"afternoon": "下午", "dusk": "傍晚", "night": "夜晚", "midnight": "深夜"}
-const FAMILY_NAMES := {"dragon": "龍族", "deepsea": "深海", "goblin": "哥布林"}
+const FAMILY_NAMES := {"dragon": "龍族", "deepsea": "深海",
+	"goblin": "哥布林", "undead": "亡靈", "vampire": "吸血鬼",
+	"demon": "惡魔", "mech": "機械", "elf": "墮落精靈",
+	"lava": "熔岩", "void": "虛空", "slime": "史萊姆"}
+const FAMILY_ELEMENTS := {"dragon": "fire", "lava": "fire",
+	"deepsea": "water", "void": "water", "goblin": "wood",
+	"elf": "wood", "demon": "metal", "mech": "metal",
+	"undead": "earth", "vampire": "earth", "slime": "neutral"}
+## Balance pairings: every counter direction of the five-element
+## ring (both families per element), goblin vs dragon (fire no
+## longer counters wood), and neutral slime.
+const BALANCE_PAIRINGS: Array = [
+	["dragon", "demon"], ["lava", "mech"],
+	["demon", "goblin"], ["mech", "elf"],
+	["goblin", "undead"], ["elf", "vampire"],
+	["undead", "deepsea"], ["vampire", "void"],
+	["deepsea", "dragon"], ["void", "lava"],
+	["goblin", "dragon"], ["slime", "goblin"]]
 const ELEMENT_NAMES := {"fire": "火", "water": "水", "wood": "木",
 	"metal": "金", "earth": "土", "neutral": "一般"}
 
@@ -35,9 +52,9 @@ static func momentum_text(momentum: float) -> String:
 	return "氣勢：勢均力敵"
 
 static func element_chart_text() -> String:
-	# Demo counter triangle; full version returns to the five-element
-	# ring (fire counters metal) - user ruling 2026-12-25, see PROGRESS.
-	return "相剋：水剋火・火剋木（Demo）・木生火・水生木"
+	# Formal version: single five-element ring (user ruling
+	# 2026-12-25 Batch D) - fire counters only metal, no fire>wood.
+	return "相剋：木剋土・土剋水・水剋火・火剋金・金剋木（五行環）・相生：木生火・火生土・土生金・金生水・水生木"
 
 static func ticket_row_model(tickets: Array, win_rate_a: float,
 		params: Dictionary) -> Array:
@@ -152,11 +169,14 @@ static func particle_kind(weather: String) -> String:
 		_: return "dust"
 
 # --- Task 13 end-to-end match ---
-static func _goblin_blade(monsters: Array) -> Dictionary:
+static func _monster_by_id(monsters: Array, mid: String) -> Dictionary:
 	for m in monsters:
-		if str(m["id"]) == "goblin_blade":
+		if str(m["id"]) == mid:
 			return m
 	return {}
+
+static func _goblin_blade(monsters: Array) -> Dictionary:
+	return _monster_by_id(monsters, "goblin_blade")
 
 ## One full match: generate -> bet -> battle -> chest grab/open -> settle.
 ## mode: normal / chest_only / hedge / demo_single. Player auto-grabs
@@ -179,7 +199,9 @@ static func run_match(state: Dictionary, monsters: Array,
 	betting.close_betting()
 	var battle := Battle.run_battle(match_data["team_a"], match_data["team_b"], {
 		"seed": seed_value, "weather": str(match_data["weather"]),
-		"goblin_blade": _goblin_blade(monsters)})
+		"period": str(match_data.get("period", "morning")),
+		"goblin_blade": _goblin_blade(monsters),
+		"small_slime": _monster_by_id(monsters, "small_slime")})
 	var field = Chest.GrabField.new(params, streams)
 	for ev in battle["events"]:
 		if str(ev.get("type", "")) != "death":
@@ -210,23 +232,26 @@ static func run_match(state: Dictionary, monsters: Array,
 		"ticket_delta": total_delta - int(opened["gold"]),
 	}
 
-## Family-vs-family balance simulation (SDD §14.2): pure-family teams,
-## same composition both sides, weather none. Returns win rates and
-## average duration; red-flag judgement is the caller's/report's job.
+## Family-vs-family balance simulation (SDD §14.2, Batch D): pure-
+## family teams, same composition both sides (2 weak / 3 lesser /
+## 1 strong; slime fields 6 small-slime squads, its only non-boss
+## species), weather none, period alternating morning/night so
+## day/night family traits are both represented. Returns win rates
+## and average duration; red-flag judgement is the report's job.
 static func balance_sim(monsters: Array, _params: Dictionary,
 		per_pair: int, seed_base: int) -> Dictionary:
 	var pools := {}
-	for fam in ["dragon", "deepsea", "goblin"]:
+	for fam in FAMILY_NAMES:
 		pools[fam] = {"weak": [], "lesser": [], "strong": []}
 		for m in monsters:
 			if str(m["family"]) == fam and pools[fam].has(str(m["tier"])):
 				pools[fam][str(m["tier"])].append(m)
-	var pairings := [["dragon", "deepsea"], ["deepsea", "goblin"],
-		["goblin", "dragon"]]
+	var pairings: Array = BALANCE_PAIRINGS
 	var pairs := {}
 	var total_duration := 0.0
 	var total := 0
 	var blade := _goblin_blade(monsters)
+	var slime := _monster_by_id(monsters, "small_slime")
 	for pi in pairings.size():
 		var fa: String = pairings[pi][0]
 		var fb: String = pairings[pi][1]
@@ -248,13 +273,17 @@ static func balance_sim(monsters: Array, _params: Dictionary,
 					cells[k] = tmp
 				var team: Array = []
 				var comp := ["weak", "weak", "lesser", "lesser", "lesser", "strong"]
+				if fam == "slime":
+					comp = ["weak", "weak", "weak", "weak", "weak", "weak"]
 				for ci in comp.size():
 					var pool: Array = pools[fam][comp[ci]]
 					team.append({"monster": pool[gen.randi_range(0, pool.size() - 1)],
 						"cell": cells[ci]})
 				teams.append(team)
 			var r := Battle.run_battle(teams[0], teams[1], {
-				"seed": seed_value, "weather": "none", "goblin_blade": blade})
+				"seed": seed_value, "weather": "none",
+				"period": "morning" if i % 2 == 0 else "night",
+				"goblin_blade": blade, "small_slime": slime})
 			if int(r["winner"]) == 0:
 				wins_a += 1.0
 			elif int(r["winner"]) == -1:

@@ -28,7 +28,7 @@ func run(h) -> void:
 	var monsters: Array = data["monsters"]
 
 	# --- 7.1 data: 33 species, 11 per family, tier split 4/4/2/1 ---
-	h.eq(monsters.size(), 33, "T6 Demo data has 33 species")
+	h.eq(monsters.size(), 112, "T6 data has 112 species (Batch D)")
 	for family in ["dragon", "deepsea", "goblin"]:
 		var counts := {"weak": 0, "lesser": 0, "strong": 0, "boss": 0}
 		var total := 0

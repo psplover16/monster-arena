@@ -1,8 +1,10 @@
 extends RefCounted
 ## Elements, power and win-rate estimation (SDD 2.4).
 ## Generation (one-way): wood->fire->earth->metal->water->wood.
-## Counter cycle: wood>earth>water>fire>metal>wood, plus Demo ruling
-## fire>wood (planning doc Demo triangle). Neutral never participates.
+## Counter cycle (formal version, user ruling 2026-12-25 Batch D):
+## single five-element ring wood>earth>water>fire>metal>wood.
+## Fire counters ONLY metal - the Demo fire>wood extra is removed.
+## Neutral never participates.
 ## Bookmaker estimate is blind to counter and hidden states, but does
 ## reflect weather. Real estimate includes counter + weather (additive).
 
@@ -12,7 +14,7 @@ const GENERATOR_OF := {
 }
 const COUNTERS := {
 	"wood": ["earth"], "earth": ["water"], "water": ["fire"],
-	"fire": ["metal", "wood"], "metal": ["wood"],
+	"fire": ["metal"], "metal": ["wood"],
 }
 const WEATHER_EFFECT := {
 	"sunny": {"fire": 0.05, "water": -0.05},
@@ -22,7 +24,13 @@ const WEATHER_EFFECT := {
 	"wind": {"wood": 0.05, "earth": -0.05},
 	"none": {},
 }
-const FAMILY_SKILL_VALUE := {"dragon": 0.103, "deepsea": 0.11, "goblin": 0.24}
+## Family-skill value fractions from the balance calibration/recheck
+## reports (guaranteed-effect pricing). Slime differs per species.
+const FAMILY_SKILL_VALUE := {"dragon": 0.103, "deepsea": 0.11,
+	"goblin": 0.24, "undead": 0.105, "vampire": 0.08, "demon": 0.13,
+	"mech": 0.084, "elf": 0.118, "lava": 0.205, "void": 0.235,
+	"slime": 0.35}
+const MONSTER_SKILL_VALUE := {"small_slime": 0.93, "slime_king": 0.15}
 
 static func generator_of(element: String) -> String:
 	return str(GENERATOR_OF.get(element, ""))
@@ -53,7 +61,8 @@ static func base_power(m: Dictionary) -> float:
 		* sqrt(float(m["speed"]) / 100.0)
 
 static func effective_power(m: Dictionary) -> float:
-	var bonus := float(FAMILY_SKILL_VALUE.get(m.get("family", ""), 0.0))
+	var bonus := float(MONSTER_SKILL_VALUE.get(m.get("id", ""),
+		FAMILY_SKILL_VALUE.get(m.get("family", ""), 0.0)))
 	return base_power(m) * (1.0 + bonus)
 
 static func win_rate_from_power(power_a: float, power_b: float, k: float = 2.0) -> float:

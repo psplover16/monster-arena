@@ -39,7 +39,9 @@ func run(h) -> void:
 				var mon: Dictionary = entry["monster"]
 				if mon["tier"] == "boss":
 					bosses += 1
-				if not ["dragon", "deepsea", "goblin"].has(mon["family"]):
+				if not ["dragon", "deepsea", "goblin", "undead", "vampire",
+						"demon", "mech", "elf", "lava", "void",
+						"slime"].has(mon["family"]):
 					family_ok = false
 				var cells: Array = [entry["cell"]]
 				if mon["tier"] == "boss":
@@ -59,7 +61,7 @@ func run(h) -> void:
 	h.check(ratio_ok, "T7 1000 matches power ratio within 0.8-1.25")
 	h.check(count_ok, "T7 squad counts within 3-10")
 	h.check(boss_ok, "T7 boss at most 1 per side, tier4 boss battle, tier1 weak only")
-	h.check(family_ok, "T7 Demo families only dragon/deepsea/goblin")
+	h.check(family_ok, "T7 all 11 families generate (Batch D)")
 	h.check(cell_ok, "T7 cells inside 4x4, no overlap, boss 2 cells")
 
 	# --- determinism: same seed regenerates identical match ---

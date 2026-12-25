@@ -22,7 +22,7 @@ func run(h) -> void:
 	var res: Dictionary = MonsterData.load_from("res://data/monsters.json")
 	h.check(res.get("ok", false), "T1 monsters.json loads ok, errors=%s" % str(res.get("errors", [])))
 	var monsters: Array = res.get("monsters", [])
-	h.eq(monsters.size(), 33, "T1 Demo 33 monsters")
+	h.eq(monsters.size(), 112, "T1 11 families 112 monsters (Batch D)")
 	var fam_count := {}
 	var tier_count := {}
 	var elem_ok := true
@@ -31,22 +31,28 @@ func run(h) -> void:
 		fam_count[m["family"]] = int(fam_count.get(m["family"], 0)) + 1
 		var key := "%s/%s" % [m["family"], m["tier"]]
 		tier_count[key] = int(tier_count.get(key, 0)) + 1
-		var want: String = {"dragon": "fire", "deepsea": "water", "goblin": "wood"}.get(m["family"], "?")
+		var want: String = {"dragon": "fire", "lava": "fire",
+			"deepsea": "water", "void": "water", "goblin": "wood",
+			"elf": "wood", "demon": "metal", "mech": "metal",
+			"undead": "earth", "vampire": "earth",
+			"slime": "neutral"}.get(m["family"], "?")
 		if m["element"] != want:
 			elem_ok = false
 		if m["tier"] == "lesser" and (float(m["unit_cost"]) < 4.0 or float(m["unit_cost"]) > 7.0):
 			cost_ok = false
 		if m["tier"] == "boss" and (float(m["unit_cost"]) < 45.0 or float(m["unit_cost"]) > 60.0):
 			cost_ok = false
-	h.eq(fam_count.get("dragon", 0), 11, "T1 dragon 11")
-	h.eq(fam_count.get("deepsea", 0), 11, "T1 deepsea 11")
-	h.eq(fam_count.get("goblin", 0), 11, "T1 goblin 11")
-	for fam in ["dragon", "deepsea", "goblin"]:
+	for fam in ["dragon", "deepsea", "goblin", "undead", "vampire",
+			"demon", "mech", "elf", "lava", "void"]:
+		h.eq(fam_count.get(fam, 0), 11, "T1 %s 11 species" % fam)
+	h.eq(fam_count.get("slime", 0), 2, "T1 slime 2 species")
+	for fam in ["dragon", "deepsea", "goblin", "undead", "vampire",
+			"demon", "mech", "elf", "lava", "void"]:
 		h.eq(tier_count.get(fam + "/weak", 0), 4, "T1 %s weak x4" % fam)
 		h.eq(tier_count.get(fam + "/lesser", 0), 4, "T1 %s lesser x4" % fam)
 		h.eq(tier_count.get(fam + "/strong", 0), 2, "T1 %s strong x2" % fam)
 		h.eq(tier_count.get(fam + "/boss", 0), 1, "T1 %s boss x1" % fam)
-	h.check(elem_ok, "T1 elements dragon=fire deepsea=water goblin=wood")
+	h.check(elem_ok, "T1 family elements per SDD 16.7 (metal demon/mech, wood goblin/elf, water deepsea/void, fire lava/dragon, earth undead/vampire, neutral slime)")
 	h.check(cost_ok, "T1 lesser cost in 4-7, boss cost in 45-60")
 	var by_id: Dictionary = res.get("by_id", {})
 	var young: Dictionary = by_id.get("young_dragon", {})
@@ -145,10 +151,10 @@ func run(h) -> void:
 	# bookmaker blind spot: identical stats, only counter direction swapped
 	var fire_mon := _base_monster()
 	var wood_mon := _base_monster()
-	wood_mon["element"] = "wood"
+	wood_mon["element"] = "metal"
 	var book_fw: float = Power.estimate_win_rate([fire_mon], [wood_mon], "none", true)
 	var book_wf: float = Power.estimate_win_rate([wood_mon], [fire_mon], "none", true)
-	h.approx(book_fw, book_wf, 0.0001, "T1 bookmaker blind to counter (fire>wood == wood>fire)")
+	h.approx(book_fw, book_wf, 0.0001, "T1 bookmaker blind to counter (fire>metal == metal>fire)")
 	h.approx(book_fw, 0.5, 0.001, "T1 bookmaker sees equal teams as 0.5")
 	var real_fw: float = Power.estimate_win_rate([fire_mon], [wood_mon], "none", false)
 	var real_wf: float = Power.estimate_win_rate([wood_mon], [fire_mon], "none", false)

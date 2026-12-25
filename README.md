@@ -3,7 +3,8 @@
 基準解析度：1280x720 橫式，stretch keep aspect
 施工依據：~/workspace/your_files/monster-arena/怪物鬥獸場-SDD-TDD開發任務.md
 
-## 原型第一段（Task 0–13 完成）
+## 完整原型（第一段 Task 0–13＋Batch A–D 完成）
+- Batch A 美術整合、Batch B 情報販子＋隱藏狀態、Batch C 干預卡 28 張＋NPC 貼卡、Batch D 11 家族 112 種全開＋正式版五行環（火只剋金）＋賽事階級 1–4。
 - 玩法：城鎮三區 → 鬥獸場下注（或只搶寶箱）→ 比賽中搶箱／即時收手 → 結算注金 → 集中開箱 → 回城鎮。
 - 本地玩：Godot 4.8 開 project.godot 按播放；或匯出 Web 版 build/web/index.html。
 - 測試：`godot --headless --path . --script res://tests/run_all.gd`

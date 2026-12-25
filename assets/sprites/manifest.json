@@ -1,4 +1,8 @@
 {
+ "abyss_general": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
  "abyss_lord": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
@@ -8,6 +12,86 @@
   "source": "atlas-idle-3072x384.png.b64"
  },
  "ancient_dragon": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "annihilator": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "ash_imp": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "beholder": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "blood_beast": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "blood_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "blood_leech": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "blood_mage": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "blood_priest": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "blood_servant": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "bomber_wheel": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "bone_colossus": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "countess": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "dark_star_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "death_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "demon_archer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "demon_cannoneer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "demon_king": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "demon_priest": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "demon_sniper": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "demon_warlock": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
@@ -32,6 +116,38 @@
   "source": "atlas-idle-3072x384.png.b64"
  },
  "electric_eel": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "elf_queen": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "elf_ranger": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "elf_scout": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "elf_swordsman": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "fire_elemental": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "flame_general": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "ghost": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "ghoul": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
@@ -83,7 +199,27 @@
   "frames": 8,
   "source": "atlas-static-1536x192.webp.b64"
  },
+ "hammer_bot": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "heavy_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "hellhound": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
  "hermit_crab": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "hover_turret": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "imp": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
@@ -95,7 +231,51 @@
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
+ "lava_archer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lava_bat": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lava_giant": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lava_guardian": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
  "lava_lizard": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lava_overlord": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lava_worm": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lich": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "magnet_bot": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "mech_colossus": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "missile_bot": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "moon_priest": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
@@ -107,7 +287,47 @@
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
+ "necromancer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "newborn_vampire": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "night_hunter": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "night_owl": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "nightmare_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "obsidian_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
  "orca_warrior": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "patrol_bot": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "pyromancer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "repair_bot": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "rift_archer": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
@@ -116,6 +336,98 @@
   "source": "atlas-idle-3072x384.png.b64"
  },
  "sea_witch": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "shadow_assassin": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "shadow_bug": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "shadow_dancer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "shocker_bot": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "skeleton_archer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "skeleton_swordsman": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "slime_king": {
+  "frames": 8,
+  "source": "programmatic-slime"
+ },
+ "small_slime": {
+  "frames": 8,
+  "source": "programmatic-slime"
+ },
+ "star_priest": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "succubus": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "thorn_guard": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "titan_mech": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "undead_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "vampire_bat": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "vampire_king": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "vine_demon": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "void_devourer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "void_guardian": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "void_jellyfish": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "void_larva": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "void_sovereign": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "void_walker": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "wraith": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  },
@@ -128,6 +440,10 @@
   "source": "atlas-idle-3072x384.png.b64"
  },
  "young_dragon": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "zombie": {
   "frames": 8,
   "source": "atlas-idle-3072x384.png.b64"
  }

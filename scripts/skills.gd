@@ -78,7 +78,8 @@ static func interrupt(state: Dictionary, now: float) -> bool:
 static func _enemies(unit: Dictionary, units: Array) -> Array:
 	var out: Array = []
 	for u in units:
-		if u["alive"] and int(u["side"]) != int(unit["side"]):
+		if u["alive"] and int(u["side"]) != int(unit["side"]) \
+				and not bool(u.get("untargetable", false)):
 			out.append(u)
 	return out
 
@@ -133,9 +134,33 @@ static func decide(unit: Dictionary, units: Array, now: float) -> Dictionary:
 				"center": pos, "dir": Vector2.RIGHT}
 		return _basic(unit, units)
 
-	if shape == "team":
+	if shape == "team" or shape == "team_blood":
 		return {"action": "skill", "target_id": int(unit["id"]),
 			"center": pos, "dir": Vector2.RIGHT}
+
+	if shape == "ally_rebirth":
+		# Lich grant: only an undead ally that already spent its own
+		# rebirth and does not currently hold a granted one (no
+		# three lives). Waits (basic attacks) until a target exists.
+		var best: Dictionary = {}
+		var best_ratio := 2.0
+		for a in _allies(unit, units):
+			if str(a.get("family", "")) != "undead":
+				continue
+			if int(a["id"]) == int(unit["id"]):
+				continue
+			if not bool(a.get("rebirth_used", false)):
+				continue
+			if bool(a.get("rebirth_granted", false)):
+				continue
+			var r := _hp_ratio(a)
+			if r < best_ratio:
+				best = a
+				best_ratio = r
+		if best.is_empty():
+			return _basic(unit, units)
+		return {"action": "skill", "target_id": int(best["id"]),
+			"center": best["pos"], "dir": Vector2.RIGHT}
 
 	if shape == "line":
 		# Charge only for backline or low-HP targets at distance;
@@ -244,7 +269,7 @@ static func aoe_targets(shape: String, origin: Vector2, dir: Vector2,
 		ally: bool = false) -> Array:
 	var out: Array = []
 	for u in units:
-		if not u["alive"]:
+		if not u["alive"] or bool(u.get("untargetable", false)):
 			continue
 		var same_side: bool = int(u["side"]) == caster_side
 		if same_side != ally:

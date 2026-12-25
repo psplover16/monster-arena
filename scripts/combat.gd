@@ -7,7 +7,7 @@ extends RefCounted
 
 const TICK_RATE := 20
 const TICK_DT := 0.05
-const BACKLINE_ROLES: Array = ["healer", "mage", "ranged"]
+const BACKLINE_ROLES: Array = ["healer", "mage", "ranged", "sniper", "turret"]
 
 static func cells_per_second(speed: float) -> float:
 	return speed / 100.0
@@ -25,7 +25,9 @@ static func move_towards(pos: Vector2, target: Vector2, dt: float,
 static func _alive_enemies(unit: Dictionary, units: Array) -> Array:
 	var out: Array = []
 	for u in units:
-		if u["alive"] and int(u["side"]) != int(unit["side"]):
+		# Void rift / undead rebirth animation: cannot be attacked.
+		if u["alive"] and int(u["side"]) != int(unit["side"]) \
+				and not bool(u.get("untargetable", false)):
 			out.append(u)
 	return out
 
@@ -63,7 +65,7 @@ static func pick_target(unit: Dictionary, units: Array) -> Dictionary:
 	if enemies.is_empty():
 		return {"target_id": -1, "kind": "none"}
 	if role == "assassin":
-		var priority := {"healer": 0, "mage": 1, "ranged": 2}
+		var priority := {"healer": 0, "mage": 1, "ranged": 2, "sniper": 2, "turret": 3}
 		var sorted := enemies.duplicate()
 		sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			var pa := int(priority.get(str(a["role"]), 3))

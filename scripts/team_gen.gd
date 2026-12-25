@@ -2,7 +2,10 @@ extends RefCounted
 ## System team generation (SDD 8.1): squad count 3-10, total power gap
 ## within +-20%, event tier decides monster strength (tier1 weak,
 ## tier2 lesser mix, tier3 strong-heavy, tier4 boss battle).
-## Demo families only; may be same-family or cross-family. Individual
+## All 11 families (Batch D); may be same-family or cross-family.
+## Slime has only weak/boss species: a lesser/strong slot rolled for a
+## slime-primary team falls back to another family with that tier.
+## Individual
 ## RNG +-10% on attributes, never on chest drop rate / loyalty.
 ## Entries are {monster, cell, count, power} ready for battle.run_battle.
 
@@ -10,7 +13,8 @@ const Power = preload("res://scripts/power.gd")
 const Weather = preload("res://scripts/weather.gd")
 const HiddenState = preload("res://scripts/hidden_state.gd")
 
-const FAMILIES: Array = ["dragon", "deepsea", "goblin"]
+const FAMILIES: Array = ["dragon", "deepsea", "goblin", "undead",
+	"vampire", "demon", "mech", "elf", "lava", "void", "slime"]
 const TIERS: Array = ["weak", "lesser", "strong", "boss"]
 const SQUAD_COUNT := {"weak": 10, "lesser": 6, "strong": 3, "boss": 1}
 const RNG_FIELDS: Array = ["hp", "atk", "def", "speed", "crit_rate_pct",
@@ -88,10 +92,16 @@ static func _gen_team(monsters: Array, params: Dictionary,
 			var others: Array = FAMILIES.duplicate()
 			others.erase(primary)
 			family = others[gen.randi_range(0, others.size() - 1)]
-		var pool: Array = []
-		for m in monsters:
-			if m["family"] == family and m["tier"] == tier:
-				pool.append(m)
+		var pool: Array = _pool(monsters, family, tier)
+		if pool.is_empty():
+			# e.g. slime lesser/strong: reroll family among those
+			# that actually have this tier.
+			var capable: Array = []
+			for fam in FAMILIES:
+				if not _pool(monsters, fam, tier).is_empty():
+					capable.append(fam)
+			family = capable[gen.randi_range(0, capable.size() - 1)]
+			pool = _pool(monsters, family, tier)
 		var base: Dictionary = pool[gen.randi_range(0, pool.size() - 1)]
 		var individual := _apply_individual_rng(base, params, gen)
 		var cell := Vector2i(-1, -1)
@@ -132,3 +142,10 @@ static func _apply_individual_rng(base: Dictionary, params: Dictionary,
 			v = clampf(v, 0.0, 100.0)
 		m[field] = v
 	return m
+
+static func _pool(monsters: Array, family: String, tier: String) -> Array:
+	var pool: Array = []
+	for m in monsters:
+		if m["family"] == family and m["tier"] == tier:
+			pool.append(m)
+	return pool

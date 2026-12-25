@@ -18,7 +18,11 @@ const Cards = preload("res://scripts/intervention_cards.gd")
 const NpcCards = preload("res://scripts/npc_cards.gd")
 
 const FAMILY_COLORS := {"dragon": Color(0.95, 0.45, 0.25),
-	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4)}
+	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4),
+	"undead": Color(0.75, 0.8, 0.7), "vampire": Color(0.75, 0.2, 0.3),
+	"demon": Color(0.85, 0.3, 0.55), "mech": Color(0.65, 0.7, 0.8),
+	"elf": Color(0.55, 0.4, 0.9), "lava": Color(1.0, 0.55, 0.15),
+	"void": Color(0.45, 0.3, 0.95), "slime": Color(0.45, 0.85, 0.35)}
 const GRADE_NAMES := {"small": "小寶箱", "mid": "中寶箱",
 	"high": "高級寶箱", "special": "特級寶箱"}
 
@@ -38,6 +42,7 @@ var match_data: Dictionary = {}
 var odds: Dictionary = {}
 var betting = null
 var stake := 50
+var event_tier := 1  # Batch D: event tiers 1-4 selectable
 var phase := ""  # bet / fight / settle
 var battle_result: Dictionary = {}
 var snapshots: Array = []
@@ -106,6 +111,8 @@ func _ready() -> void:
 			_autoshot_brokers(a.trim_prefix("--autoshot-brokers="))
 		elif a.begins_with("--autoshot-cards="):
 			_autoshot_cards(a.trim_prefix("--autoshot-cards="))
+		elif a.begins_with("--autoshot-tier4="):
+			_autoshot_tier4(a.trim_prefix("--autoshot-tier4="))
 		elif a.begins_with("--autoshot="):
 			_autoshot(a.trim_prefix("--autoshot="))
 
@@ -117,6 +124,17 @@ func _autoshot(path: String) -> void:
 	await get_tree().create_timer(0.6).timeout
 	var img := get_viewport().get_texture().get_image()
 	img.save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
+func _autoshot_tier4(path: String) -> void:
+	# Verification screenshot: tier-4 boss battle, all families.
+	event_tier = 4
+	enter_arena()
+	place_bet_and_start(0)
+	play_time = 12.0
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(path)
 	print("AUTOSHOT saved ", path)
 	get_tree().quit()
 
@@ -337,13 +355,14 @@ func new_match() -> void:
 	info_reports = []
 	match_seed = int(state.get("day_seed", 1)) * 100003 + rng.randi_range(1, 99999)
 	streams = RngStreams.new(match_seed)
-	match_data = TeamGen.generate_match(monsters, params, streams, 1)
+	match_data = TeamGen.generate_match(monsters, params, streams,
+		event_tier)
 	odds = Betting.match_odds(match_data["team_a"], match_data["team_b"],
-		str(match_data["weather"]), 1, params)
-	betting = Betting.new(int(state["gold"]), 1, params, true)
+		str(match_data["weather"]), event_tier, params)
+	betting = Betting.new(int(state["gold"]), event_tier, params, false)
 	var npc_rng := RandomNumberGenerator.new()
 	npc_rng.seed = int(hash("%d:npc_cards" % match_seed))
-	npcs = NpcCards.generate_npcs(1, npc_rng, params)
+	npcs = NpcCards.generate_npcs(event_tier, npc_rng, params)
 	if card_match == null:
 		card_match = Cards.CardMatch.new(params)
 	card_match.reset()
@@ -384,12 +403,17 @@ func _build_arena_ui() -> void:
 	if phase == "bet":
 		_label("下注區　%s" % Flow.element_chart_text(),
 			Vector2(40, 556), 19, Color(0.8, 0.9, 1))
-		_label("注金 %d（上限 100）" % stake, Vector2(40, 596), 22)
-		_button("注金-10", Rect2(280, 590, 120, 48), func():
-			stake = maxi(10, stake - 10)
+		var caps: Array = params.get("bet_caps",
+			[100, 500, 2000, 10000])
+		var cap := int(caps[clampi(event_tier - 1, 0, caps.size() - 1)])
+		var step := maxi(10, cap / 10)
+		_label("賽事階級%d　注金 %d（上限 %d）" % [event_tier, stake, cap],
+			Vector2(40, 596), 22)
+		_button("注金-%d" % step, Rect2(280, 590, 120, 48), func():
+			stake = maxi(10, stake - step)
 			_rebuild_ui())
-		_button("注金+10", Rect2(412, 590, 120, 48), func():
-			stake = mini(100, stake + 10)
+		_button("注金+%d" % step, Rect2(412, 590, 120, 48), func():
+			stake = mini(cap, stake + step)
 			_rebuild_ui())
 		_button("押左隊 賠率 %.2f" % float(odds["odds_a"]),
 			Rect2(560, 590, 230, 56), func(): place_bet_and_start(0), 22)
@@ -407,6 +431,17 @@ func _build_arena_ui() -> void:
 			Rect2(352, 650, 200, 48), func():
 			show_brokers = true
 			_rebuild_ui(), 22)
+		for t in range(1, 5):
+			var tier_no := t
+			_button("%s階級%d" % ["▶" if tier_no == event_tier else "",
+				tier_no], Rect2(568 + (t - 1) * 118, 650, 110, 48),
+				func():
+				event_tier = tier_no
+				var tcaps: Array = params.get("bet_caps",
+					[100, 500, 2000, 10000])
+				stake = mini(stake, int(tcaps[tier_no - 1]))
+				new_match()
+				_rebuild_ui(), 20)
 	elif phase == "fight":
 		_build_ticket_row()
 		_build_card_hand()
@@ -455,7 +490,7 @@ func _build_broker_panel() -> void:
 			Vector2(84, y), 19, broker["color"])
 		for k in InfoBroker.KINDS.size():
 			var kind: String = InfoBroker.KINDS[k]
-			var price := InfoBroker.price_for(broker, kind, 1, in_match,
+			var price := InfoBroker.price_for(broker, kind, event_tier, in_match,
 				params)
 			var label_text := "%s\n%d金幣" % [
 				InfoBroker.KIND_NAMES[kind], price]
@@ -488,7 +523,7 @@ func _buy_info(broker: Dictionary, kind: String) -> void:
 		"npc_available": not npcs.is_empty(),
 		"npc_hands": NpcCards.hands_for_broker(npcs, params),
 	}
-	var r: Dictionary = broker_session.buy(broker, kind, 1,
+	var r: Dictionary = broker_session.buy(broker, kind, event_tier,
 		phase == "fight", betting.balance, context)
 	if r["ok"]:
 		betting.balance -= int(r["price"])
@@ -630,11 +665,14 @@ func place_bet_and_start(side: int) -> void:
 	phase = "fight"
 	_rebuild_ui()
 
-func _blade_monster() -> Dictionary:
+func _monster_by_id(mid: String) -> Dictionary:
 	for m in monsters:
-		if str(m["id"]) == "goblin_blade":
+		if str(m["id"]) == mid:
 			return m
 	return {}
+
+func _blade_monster() -> Dictionary:
+	return _monster_by_id("goblin_blade")
 
 ## (Re-)simulate the battle with the same seed and every scheduled
 ## card effect. Effects only start at their effective time, so the
@@ -643,7 +681,9 @@ func _run_battle() -> void:
 	battle_result = Battle.run_battle(match_data["team_a"],
 		match_data["team_b"], {"seed": match_seed,
 			"weather": str(match_data["weather"]),
+			"period": str(match_data.get("period", "morning")),
 			"goblin_blade": _blade_monster(),
+			"small_slime": _monster_by_id("small_slime"),
 			"record_snapshots": true,
 			"card_effects": card_match.effects if card_match != null
 				else []})
@@ -899,7 +939,7 @@ func _exit_match() -> void:
 	for cid in chest_buttons.keys():
 		chest_buttons[cid].queue_free()
 	chest_buttons.clear()
-	var opened := Chest.open_all(chest_field.collected, 1, params,
+	var opened := Chest.open_all(chest_field.collected, event_tier, params,
 		streams.rng("chest_content"))
 	var exited: Dictionary = betting.exit_match(_live_win_rate(),
 		int(opened["gold"]))
@@ -923,7 +963,7 @@ func _finish_match() -> void:
 	for cid in chest_buttons.keys():
 		chest_buttons[cid].queue_free()
 	chest_buttons.clear()
-	var opened := Chest.open_all(chest_field.collected, 1, params,
+	var opened := Chest.open_all(chest_field.collected, event_tier, params,
 		streams.rng("chest_content"))
 	var winner := int(battle_result["winner"])
 	var settled: Dictionary = betting.settle_match(winner, int(opened["gold"]))

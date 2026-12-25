@@ -45,9 +45,11 @@ func run(h) -> void:
 	h.eq(Flow.help_cashout_example(params),
 		Betting.cashout_price(100, 1.9, 0.6, params),
 		"T10 help cashout example matches formula")
-	# Element chart text present (demo counter fire>wood, full note)
+	# Element chart: formal five-element ring, fire>metal only
 	h.check(Flow.element_chart_text().contains("水剋火"), "T10 element chart water>fire")
-	h.check(Flow.element_chart_text().contains("火剋木"), "T10 element chart demo fire>wood")
+	h.check(Flow.element_chart_text().contains("火剋金")
+		and not Flow.element_chart_text().contains("火剋木"),
+		"T10 element chart five-element ring fire>metal, no fire>wood")
 	# Regression (2026-12-25 chest bug): main.gd must unwrap ["params"]
 	# from Balance.load_from, else every params.get falls back to
 	# defaults and chest_drop_* defaults to 0.0 = no chests in UI.
