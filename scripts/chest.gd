@@ -2,6 +2,10 @@ extends RefCounted
 ## Chest system (SDD §10): two-layer drop probability, 5-second grab
 ## race against computer beggars (dynamic delay), post-match opening.
 ## Poor-player doubling REMOVED by user ruling - contents paid as-is.
+## Cards opened from chests enter the collection with a real card_id
+## and are usable in matches (Batch C, SDD §15.3).
+
+const Cards = preload("res://scripts/intervention_cards.gd")
 
 const GRADES: Array = ["small", "mid", "high", "special"]
 
@@ -22,15 +26,16 @@ static func roll_drop(tier: String, params: Dictionary,
 	return GRADES[GRADES.size() - 1]
 
 ## Contents: gold range by grade x event-tier scale, or material / card
-## (card rates SDD 10.3; material share provisional). First segment:
-## cards/materials are collected to inventory, not usable yet.
+## (card rates SDD 10.3; material share provisional). Cards carry a
+## card_id by chest grade and join the usable collection.
 static func roll_content(grade: String, event_tier: int,
 		params: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	var card_rate := float(params.get("chest_card_rate_" + grade, 0.0))
 	var material_rate := float(params.get("chest_material_rate_" + grade, 0.0))
 	var roll := rng.randf()
 	if roll < card_rate:
-		return {"type": "card", "grade": grade, "gold": 0}
+		return {"type": "card", "grade": grade, "gold": 0,
+			"card_id": Cards.roll_chest_card(grade, rng, params)}
 	if roll < card_rate + material_rate:
 		var kind := "rare_material" if grade == "special" else "material"
 		return {"type": kind, "grade": grade, "gold": 0}

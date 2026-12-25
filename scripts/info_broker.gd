@@ -9,7 +9,7 @@ extends RefCounted
 ##   broker's track record; the player must remember who lied.
 ## - Post-match the player character mutters who lied (reveal_lines).
 ## - Info kinds: hidden_state / skill_cd / weather_forecast /
-##   npc_hand (interface only until Batch C NPCs exist) / counter.
+##   npc_hand (Batch C: real NPC hands from npc_cards.gd) / counter.
 ## - Base prices: hidden 50, npc_hand 80, counter 30 (ruling),
 ##   skill_cd 120 and weather 80 (tops of the suggested 50-120 /
 ##   30-80 ranges, so honest brokers charge the range top).
@@ -23,6 +23,7 @@ extends RefCounted
 ## Defaults mirror config/balance.cfg [info_broker].
 
 const HiddenState = preload("res://scripts/hidden_state.gd")
+const Cards = preload("res://scripts/intervention_cards.gd")
 const Power = preload("res://scripts/power.gd")
 const Weather = preload("res://scripts/weather.gd")
 
@@ -46,10 +47,11 @@ const WEATHER_NAMES := {"sunny": "大晴天", "rain": "雨天", "fog": "霧天",
 const PERIOD_NAMES := {"dawn": "清晨", "morning": "早上", "noon": "中午",
 	"afternoon": "下午", "dusk": "傍晚", "night": "夜晚",
 	"midnight": "深夜"}
-## Placeholder card names for the npc_hand interface; Batch C replaces
-## these with the real 28-card pool.
-const NPC_CARD_PLACEHOLDERS: Array = ["攻擊力卡", "防禦卡", "暴率卡",
-	"移動速度卡", "命中卡", "回血卡", "CD縮短卡", "天氣突變卡"]
+## Real card names a lying broker may invent (Batch C: the 28-card
+## pool; a fake report may even claim the dice card NPCs never hold).
+const NPC_CARD_PLACEHOLDERS: Array = ["攻擊力卡（強短）", "防禦卡（中檔）",
+	"暴率卡（弱長）", "移動速度卡（中檔）", "命中卡（強短）", "回血卡",
+	"CD縮短卡", "天氣突變卡", "五色骰子卡"]
 
 ## The pool. "look" is the at-a-glance visual difference for the UI;
 ## tier is internal - the UI shows name/look/prices, never the tier.
@@ -217,7 +219,7 @@ func buy(broker: Dictionary, kind: String, event_tier: int,
 		return {"ok": false, "error": "unknown info kind"}
 	if kind == "npc_hand" and not bool(context.get("npc_available", false)):
 		return {"ok": false, "error": "npc_not_available", "price": 0,
-			"hint": "場邊還沒有 NPC 觀眾（干預卡批次開放後才有手牌情報）"}
+			"hint": "這場場邊沒有 NPC 觀眾，沒有手牌情報可賣"}
 	var price := price_for(broker, kind, event_tier, in_match, params)
 	if price > balance:
 		return {"ok": false, "error": "insufficient balance", "price": price}
@@ -406,14 +408,20 @@ func _falsify_npc_hand(truth: Dictionary) -> Dictionary:
 	else:
 		var i := rng.randi_range(0, data.size() - 1)
 		var cards: Array = data[i].get("cards", []).duplicate()
-		var fake_card: String = NPC_CARD_PLACEHOLDERS[
-			rng.randi_range(0, NPC_CARD_PLACEHOLDERS.size() - 1)]
+		var pool := Cards.all_cards()
+		var fake_card := str(pool[rng.randi_range(0,
+			pool.size() - 1)]["name"])
 		if cards.is_empty():
 			cards.append(fake_card)
 		else:
 			var j := rng.randi_range(0, cards.size() - 1)
+			var guard := 0
+			while str(cards[j]) == fake_card and guard < 10:
+				fake_card = str(pool[rng.randi_range(0,
+					pool.size() - 1)]["name"])
+				guard += 1
 			if str(cards[j]) == fake_card:
-				fake_card = "骰子卡" if fake_card != "骰子卡" else "回血卡"
+				fake_card = "五色骰子卡"
 			cards[j] = fake_card
 		data[i]["cards"] = cards
 	return _npc_hand_truth(data)

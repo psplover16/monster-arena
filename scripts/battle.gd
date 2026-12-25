@@ -16,6 +16,7 @@ const Board = preload("res://scripts/board.gd")
 const Power = preload("res://scripts/power.gd")
 const RngStreams = preload("res://scripts/rng_streams.gd")
 const HiddenState = preload("res://scripts/hidden_state.gd")
+const Cards = preload("res://scripts/intervention_cards.gd")
 
 const DT := 0.05
 const TIMEOUT := 180.0
@@ -124,6 +125,8 @@ static func _make_unit(monster: Dictionary, side: int, squad_id: int,
 		"hit_pct": float(monster["hit_pct"]),
 		"dodge_pct": float(monster["dodge_pct"]),
 		"tenacity_pct": float(monster["tenacity_pct"]),
+		"base_speed": float(monster["speed"]),
+		"base_tenacity_pct": float(monster["tenacity_pct"]),
 		"range": float(monster["attack_range"]),
 		"attack_interval": float(monster["attack_interval"]),
 		"unit_cost": float(monster["unit_cost"]),
@@ -155,7 +158,7 @@ static func _atk_bonus(unit: Dictionary, now: float) -> float:
 		bonus += float(unit.get("atk_buff", 0.0))
 	return bonus
 
-static func _snapshot(units: Array, now: float) -> Dictionary:
+static func _snapshot(units: Array, now: float, weather: String = "") -> Dictionary:
 	var us: Array = []
 	for u in units:
 		us.append({"id": int(u["id"]), "side": int(u["side"]),
@@ -166,9 +169,11 @@ static func _snapshot(units: Array, now: float) -> Dictionary:
 			"max_hp": float(u["max_hp"]), "alive": bool(u["alive"]),
 			"synergy_bonus": float(u.get("synergy_bonus", 0.0)),
 			"hidden_state": str(u.get("hidden_state", ""))})
-	return {"at": now, "units": us}
+	return {"at": now, "units": us, "weather": weather}
 
-## team entries: [{monster, cell}] per side. opts: seed, weather.
+## team entries: [{monster, cell}] per side. opts: seed, weather,
+## card_effects (intervention_cards effects; each takes effect at its
+## starts_at - the play animation already elapsed before that).
 static func run_battle(team_a: Array, team_b: Array,
 		opts: Dictionary = {}) -> Dictionary:
 	var seed_value := int(opts.get("seed", 1))
@@ -203,17 +208,24 @@ static func run_battle(team_a: Array, team_b: Array,
 	var record := bool(opts.get("record_snapshots", false))
 	var next_snapshot := 0.0
 	var pending: Array = []  # {resolve_at, caster_id, shape, target_id, center, dir}
+	# Intervention cards: scheduled effects + mutable weather.
+	var card_ctx := {"effects": (opts.get("card_effects", []) as Array).duplicate(true),
+		"weather": weather, "applied_specials": {}}
+	weather = str(card_ctx["weather"])
 	var synergy_dirty_at := -1.0
 	var now := 0.0
 	var outcome := {"finished": false, "winner": -1, "reason": ""}
 	while now <= TIMEOUT:
 		separate_positions(units)
 		if record and now >= next_snapshot:
-			snapshots.append(_snapshot(units, now))
+			snapshots.append(_snapshot(units, now, str(card_ctx["weather"])))
 			next_snapshot = now + 0.5
 		outcome = check_outcome(units, now, TIMEOUT)
 		if outcome["finished"]:
 			break
+		_apply_due_card_effects(units, pending, card_ctx, now, events)
+		weather = str(card_ctx["weather"])
+		_refresh_card_unit_stats(units, card_ctx, now)
 		# Family timers + triggers (roar / transform / horn).
 		for unit in units:
 			if not unit["alive"]:
@@ -239,7 +251,7 @@ static func run_battle(team_a: Array, team_b: Array,
 		for cast in pending:
 			if now >= float(cast["resolve_at"]):
 				_resolve_cast(cast, units, by_id, rng, weather, now, events,
-					boards)
+					boards, card_ctx)
 				if _synergy_dirty(events):
 					synergy_dirty_at = now
 			else:
@@ -253,7 +265,7 @@ static func run_battle(team_a: Array, team_b: Array,
 			if not unit["alive"]:
 				continue
 			_unit_act(unit, units, by_id, pending, rng, weather, now, events,
-				boards)
+				boards, card_ctx)
 		separate_positions(units)
 		now += DT
 	outcome = check_outcome(units, minf(now, TIMEOUT), TIMEOUT)
@@ -263,6 +275,7 @@ static func run_battle(team_a: Array, team_b: Array,
 		"reason": str(outcome["reason"]),
 		"duration": minf(now, TIMEOUT),
 		"events": events,
+		"final_weather": str(card_ctx["weather"]),
 		"units": units,
 		"snapshots": snapshots,
 	}
@@ -308,7 +321,8 @@ static func _apply_horn_result(caller: Dictionary, blade: Dictionary,
 
 static func _unit_act(unit: Dictionary, units: Array, by_id: Dictionary,
 		pending: Array, rng: RandomNumberGenerator, weather: String,
-		now: float, events: Array, boards: Array) -> void:
+		now: float, events: Array, boards: Array,
+		card_ctx: Dictionary = {}) -> void:
 	if Combat.has_status(unit, "stun", now):
 		# Stun interrupts own pending cast.
 		var state: Dictionary = unit["skill_state"]
@@ -363,14 +377,102 @@ static func _unit_act(unit: Dictionary, units: Array, by_id: Dictionary,
 	if now < float(unit["attack_ready_at"]):
 		return
 	unit["attack_ready_at"] = now + float(unit["attack_interval"])
-	_deal_damage(unit, target, 1.0, rng, weather, now, events, boards, units)
+	_deal_damage(unit, target, 1.0, rng, weather, now, events, boards, units, card_ctx)
+
+static func _card_bonus(card_ctx: Dictionary, side: int, attr: String,
+		now: float) -> float:
+	if card_ctx.is_empty():
+		return 0.0
+	return Cards.active_bonus(card_ctx.get("effects", []), side, attr, now)
+
+## Speed/tenacity cards rewrite the live unit stats from base values
+## every tick (expiry therefore restores the base automatically).
+static func _refresh_card_unit_stats(units: Array, card_ctx: Dictionary,
+		now: float) -> void:
+	for unit in units:
+		var side := int(unit["side"])
+		unit["speed"] = Combat.card_adjusted_speed(
+			float(unit.get("base_speed", unit["speed"])),
+			_card_bonus(card_ctx, side, "speed", now))
+		unit["tenacity_pct"] = Combat.card_adjusted_tenacity_pct(
+			float(unit.get("base_tenacity_pct", unit["tenacity_pct"])),
+			_card_bonus(card_ctx, side, "tenacity", now))
+
+## One-shot special cards fire once when their animation ends.
+static func _apply_due_card_effects(units: Array, pending: Array,
+		card_ctx: Dictionary, now: float, events: Array) -> void:
+	var effects: Array = card_ctx.get("effects", [])
+	var applied: Dictionary = card_ctx.get("applied_specials", {})
+	for i in effects.size():
+		var e: Dictionary = effects[i]
+		if now < float(e["starts_at"]) - 0.0001 or applied.has(i):
+			continue
+		applied[i] = true
+		events.append({"type": "card_effective", "card_id": e["card_id"],
+			"side": int(e["side"]), "source": str(e.get("source", "")),
+			"at": float(e["starts_at"])})
+		if str(e.get("kind", "")) != "special":
+			continue
+		var side := int(e["side"])
+		match str(e.get("special", "")):
+			"heal":
+				for u in units:
+					if u["alive"] and int(u["side"]) == side:
+						u["hp"] = minf(float(u["max_hp"]),
+							float(u["hp"]) + float(u["max_hp"]) * 0.10)
+			"cd_shorten":
+				for u in units:
+					if u["alive"] and int(u["side"]) == side:
+						var st: Dictionary = u["skill_state"]
+						if float(st["ready_at"]) > now:
+							st["ready_at"] = now + (float(st["ready_at"])
+								- now) * 0.7
+			"cd_reset":
+				for u in units:
+					if u["alive"] and int(u["side"]) == side:
+						var st: Dictionary = u["skill_state"]
+						st["ready_at"] = minf(float(st["ready_at"]), now)
+			"skill_delay":
+				for u in units:
+					if u["alive"] and int(u["side"]) == side:
+						var st: Dictionary = u["skill_state"]
+						st["ready_at"] = maxf(float(st["ready_at"]),
+							now) + 3.0
+						if float(st["casting_until"]) > now:
+							st["casting_until"] = float(
+								st["casting_until"]) + 3.0
+				for cast in pending:
+					if int(cast["caster_side"]) == side \
+							and not cast.get("interrupted", false):
+						cast["resolve_at"] = float(cast["resolve_at"]) + 3.0
+			"extra_chests":
+				events.append({"type": "extra_chests", "count": 3,
+					"side": side, "at": float(e["starts_at"])})
+			"weather_mutation":
+				var new_weather := str(e.get("new_weather", ""))
+				if new_weather != "":
+					card_ctx["weather"] = new_weather
+					events.append({"type": "weather_mutation",
+						"weather": new_weather,
+						"at": float(e["starts_at"])})
+	card_ctx["applied_specials"] = applied
 
 static func _deal_damage(attacker: Dictionary, defender: Dictionary,
 		skill_mult: float, rng: RandomNumberGenerator, weather: String,
-		now: float, events: Array, boards: Array, units: Array) -> void:
+		now: float, events: Array, boards: Array, units: Array,
+		card_ctx: Dictionary = {}) -> void:
 	if not defender["alive"]:
 		return
-	var roll: Dictionary = Combat.roll_attack(rng, attacker, defender)
+	# Card-adjusted hit/crit for the roll (percentage points).
+	var atk_side := int(attacker["side"])
+	var eff_attacker := attacker.duplicate()
+	eff_attacker["crit_rate_pct"] = Combat.card_adjusted_crit_rate_pct(
+		float(attacker["crit_rate_pct"]),
+		_card_bonus(card_ctx, atk_side, "crit_rate", now))
+	eff_attacker["hit_pct"] = Combat.card_adjusted_hit_pct(
+		float(attacker["hit_pct"]),
+		_card_bonus(card_ctx, atk_side, "hit", now))
+	var roll: Dictionary = Combat.roll_attack(rng, eff_attacker, defender)
 	if not roll.get("hit", false):
 		return
 	var raw: float = Combat.compute_damage({
@@ -381,11 +483,17 @@ static func _deal_damage(attacker: Dictionary, defender: Dictionary,
 		"counter_bonus": Power.counter_bonus(str(attacker["element"]),
 			str(defender["element"])),
 		"weather_bonus": Power.weather_bonus(str(attacker["element"]), weather),
+		# Attack card adds with synergy/counter/weather (additive).
 		"other_bonus": _atk_bonus(attacker, now)
-			+ HiddenState.damage_bonus(attacker),
+			+ HiddenState.damage_bonus(attacker)
+			+ _card_bonus(card_ctx, atk_side, "attack", now),
 		"crit": bool(roll.get("crit", false)),
-		"crit_damage_pct": float(attacker["crit_damage_pct"]),
-		"defense": float(defender["def"])})
+		"crit_damage_pct": Combat.card_adjusted_crit_damage_pct(
+			float(attacker["crit_damage_pct"]),
+			_card_bonus(card_ctx, atk_side, "crit_damage", now)),
+		"defense": Combat.card_adjusted_defense(float(defender["def"]),
+			_card_bonus(card_ctx, int(defender["side"]), "defense",
+				now))})
 	var actual := FamilySkills.apply_incoming(defender, raw, now)
 	_apply_hp_loss(defender, actual, now, events, boards, units, rng, weather)
 
@@ -422,7 +530,8 @@ static func _apply_hp_loss(unit: Dictionary, amount: float, now: float,
 
 static func _resolve_cast(cast: Dictionary, units: Array, by_id: Dictionary,
 		rng: RandomNumberGenerator, weather: String, now: float,
-		events: Array, boards: Array) -> void:
+		events: Array, boards: Array,
+		card_ctx: Dictionary = {}) -> void:
 	if cast.get("interrupted", false):
 		return
 	var caster: Dictionary = by_id.get(int(cast["caster_id"]), {})
@@ -443,7 +552,8 @@ static func _resolve_cast(cast: Dictionary, units: Array, by_id: Dictionary,
 		return
 	if Skills.is_heal(shape):
 		var heal_amount := float(caster["atk"]) * HEAL_MULT \
-			* _output_ratio(caster)
+			* _output_ratio(caster) * (1.0 + _card_bonus(card_ctx,
+				int(caster["side"]), "attack", now))
 		var targets: Array = []
 		if shape == "circle_medium_ally":
 			targets = Skills.aoe_targets(shape, caster["pos"], Vector2.RIGHT,
@@ -466,7 +576,7 @@ static func _resolve_cast(cast: Dictionary, units: Array, by_id: Dictionary,
 	for v in victims:
 		_deal_damage(caster, v, Skills.skill_mult(shape)
 			* float(caster.get("skill_damage_mult", 1.0)), rng, weather, now,
-			events, boards, units)
+			events, boards, units, card_ctx)
 		if v["alive"] and str(cast["status"]) != "none":
 			var seconds := 2.0 if str(cast["status"]) == "slow" else 1.0
 			Combat.apply_status(v, str(cast["status"]), seconds, now)

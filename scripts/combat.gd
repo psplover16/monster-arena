@@ -169,3 +169,28 @@ static func has_status(unit: Dictionary, status: String, now: float) -> bool:
 
 static func speed_factor(unit: Dictionary, now: float) -> float:
 	return 0.7 if has_status(unit, "slow", now) else 1.0
+
+# ---------- intervention-card adjustments (SDD §15.3) ----------
+## Card bonuses ADD with synergy/counter/weather (attack goes into
+## other_bonus in battle). crit_rate/hit/tenacity are percentage
+## points; attack/defense/speed/crit_damage are relative multipliers.
+static func card_adjusted_crit_rate_pct(base_pct: float,
+		bonus: float) -> float:
+	return clampf(base_pct + bonus * 100.0, 0.0, 100.0)
+
+static func card_adjusted_hit_pct(base_pct: float, bonus: float) -> float:
+	return clampf(base_pct + bonus * 100.0, 0.0, 100.0)
+
+static func card_adjusted_defense(base_def: float, bonus: float) -> float:
+	return maxf(0.0, base_def * (1.0 + bonus))
+
+static func card_adjusted_crit_damage_pct(base_pct: float,
+		bonus: float) -> float:
+	return maxf(100.0, base_pct * (1.0 + bonus))
+
+static func card_adjusted_speed(base_speed: float, bonus: float) -> float:
+	return maxf(10.0, base_speed * (1.0 + bonus))
+
+static func card_adjusted_tenacity_pct(base_pct: float,
+		bonus: float) -> float:
+	return clampf(base_pct + bonus * 100.0, 0.0, 100.0)
