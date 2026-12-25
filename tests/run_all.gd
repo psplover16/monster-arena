@@ -10,6 +10,9 @@ const SUITES := [
 	"res://tests/test_task4.gd",
 	"res://tests/test_task5.gd",
 	"res://tests/test_task6.gd",
+	"res://tests/test_task7.gd",
+	"res://tests/test_task8.gd",
+	"res://tests/test_task9.gd",
 ]
 
 func _init() -> void:

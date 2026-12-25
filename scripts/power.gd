@@ -72,7 +72,7 @@ static func team_power(team: Array, opponent: Array, weather: String,
 		bookmaker: bool) -> float:
 	var opp_total := 0.0
 	for m in opponent:
-		opp_total += effective_power(m)
+		opp_total += effective_power(m) * float(m.get("count", 1))
 	var total := 0.0
 	for m in team:
 		var modifier := weather_bonus(str(m["element"]), weather)
@@ -80,9 +80,9 @@ static func team_power(team: Array, opponent: Array, weather: String,
 			var weighted_counter := 0.0
 			for o in opponent:
 				weighted_counter += counter_bonus(str(m["element"]), str(o["element"])) \
-					* effective_power(o) / opp_total
+					* effective_power(o) * float(o.get("count", 1)) / opp_total
 			modifier += weighted_counter
-		total += effective_power(m) * (1.0 + modifier)
+		total += effective_power(m) * float(m.get("count", 1)) * (1.0 + modifier)
 	return total
 
 static func estimate_win_rate(team_a: Array, team_b: Array, weather: String,
