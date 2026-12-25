@@ -217,6 +217,7 @@ static func settle_rations(state: Dictionary, by_id: Dictionary,
 	var gold := int(state.get("gold", 0))
 	var paid := 0
 	var paid_count := 0
+	var rations_used := 0
 	var unpaid: Array = []
 	var fled: Array = []
 	var army: Array = state.get("army", [])
@@ -227,7 +228,31 @@ static func settle_rations(state: Dictionary, by_id: Dictionary,
 		if m.is_empty():
 			continue
 		var cost := int(ceil(ration_cost(m, ind, params)))
-		if gold >= cost:
+		# Stocked ration items (shop, 5 gold) are eaten first:
+		# portions weak/lesser 1, strong 2, boss 3 per day.
+		var portions := ration_portions(str(m["tier"]))
+		var inv: Array = state.get("inventory", [])
+		var stocked := 0
+		for item in inv:
+			if str(item.get("type", "")) == "ration":
+				stocked += 1
+		if stocked >= portions:
+			var kept_inv: Array = []
+			var eaten := 0
+			for item in inv:
+				if eaten < portions \
+						and str(item.get("type", "")) == "ration":
+					eaten += 1
+					continue
+				kept_inv.append(item)
+			state["inventory"] = kept_inv
+			rations_used += eaten
+			paid_count += 1
+			ind["loyalty"] = clamp_loyalty(
+				float(ind.get("loyalty", 50))
+				+ float(params.get("loyalty_ration_paid", 2)))
+			ind["arrears_days"] = 0
+		elif gold >= cost:
 			gold -= cost
 			paid += cost
 			paid_count += 1
@@ -251,4 +276,5 @@ static func settle_rations(state: Dictionary, by_id: Dictionary,
 		state["army"] = kept
 	state["gold"] = gold
 	return {"paid": paid, "paid_count": paid_count,
+		"rations_used": rations_used,
 		"unpaid_uids": unpaid, "fled_uids": fled, "gold_left": gold}

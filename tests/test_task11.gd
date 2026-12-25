@@ -12,8 +12,7 @@ func run(h) -> void:
 	var fac := Flow.facilities_in("賭博區")
 	h.check(fac.any(func(f): return f["id"] == "arena" and f["open"]),
 		"T11 arena open in gambling zone")
-	# Batch E opens barracks (life) + recruit (work) + banker hall;
-	# bank/temple/shop/farm/fishing/mine stay locked until Batch F.
+	# Batch E opens barracks/recruit/banker; Batch F opens the rest.
 	h.check(Flow.facilities_in("生活區").any(
 		func(f): return f["id"] == "barracks" and f["open"]),
 		"T11 barracks open (Batch E)")
@@ -22,8 +21,8 @@ func run(h) -> void:
 		"T11 recruit market open (Batch E)")
 	h.check(fac.any(func(f): return f["id"] == "banker_hall" and f["open"]),
 		"T11 banker hall open (Batch E)")
-	h.check(str(Flow.facility_tap("farm")["hint"]).contains("未開放"),
-		"T11 locked facility hint no crash")
+	h.eq(Flow.facility_tap("farm")["action"], "open_farm",
+		"T11 farm open (Batch F)")
 	h.eq(Flow.facility_tap("arena")["action"], "open_arena", "T11 arena shortcut")
 	# Top bar reflects gold immediately, action points shown 7 not consumed
 	var state := SaveGame.default_state()

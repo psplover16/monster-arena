@@ -12,6 +12,10 @@ const RngStreams = preload("res://scripts/rng_streams.gd")
 const InfoBroker = preload("res://scripts/info_broker.gd")
 const Identity = preload("res://scripts/identity.gd")
 const Progression = preload("res://scripts/progression.gd")
+const ActionPoints = preload("res://scripts/action_points.gd")
+const Farm = preload("res://scripts/farm.gd")
+const BankTemple = preload("res://scripts/bank_temple.gd")
+const Shop = preload("res://scripts/shop.gd")
 
 const VIEWPORT := Vector2i(1280, 720)
 const ARENA_RECT := Rect2(40, 84, 1120, 452)
@@ -113,15 +117,15 @@ const FACILITIES := {
 		{"id": "banker_hall", "name": "莊家廳", "open": true},
 	],
 	"生活區": [
-		{"id": "bank", "name": "銀行", "open": false},
-		{"id": "temple", "name": "神殿", "open": false},
-		{"id": "shop", "name": "商城", "open": false},
+		{"id": "bank", "name": "銀行", "open": true},
+		{"id": "temple", "name": "神殿", "open": true},
+		{"id": "shop", "name": "商城", "open": true},
 		{"id": "barracks", "name": "軍營派軍區", "open": true},
 	],
 	"打工區": [
-		{"id": "farm", "name": "農場", "open": false},
-		{"id": "fishing", "name": "漁港", "open": false},
-		{"id": "mine", "name": "礦場", "open": false},
+		{"id": "farm", "name": "農場", "open": true},
+		{"id": "fishing", "name": "漁港", "open": true},
+		{"id": "mine", "name": "礦場", "open": true},
 		{"id": "recruit", "name": "招募市場", "open": true},
 	],
 }
@@ -130,6 +134,7 @@ static func facilities_in(zone: String) -> Array:
 	return FACILITIES.get(zone, []).duplicate(true)
 
 static func facility_tap(facility_id: String) -> Dictionary:
+	# Batch F: every town facility is connected.
 	match facility_id:
 		"arena":
 			return {"action": "open_arena", "hint": ""}
@@ -139,7 +144,19 @@ static func facility_tap(facility_id: String) -> Dictionary:
 			return {"action": "open_barracks", "hint": ""}
 		"recruit":
 			return {"action": "open_recruit", "hint": ""}
-	return {"action": "locked", "hint": "未開放（完整版逐步開放）"}
+		"bank":
+			return {"action": "open_bank", "hint": ""}
+		"temple":
+			return {"action": "open_temple", "hint": ""}
+		"shop":
+			return {"action": "open_shop", "hint": ""}
+		"farm":
+			return {"action": "open_farm", "hint": ""}
+		"fishing":
+			return {"action": "open_fishing", "hint": ""}
+		"mine":
+			return {"action": "open_mine", "hint": ""}
+	return {"action": "locked", "hint": "未知設施"}
 
 static func top_bar_model(state: Dictionary,
 		by_id: Dictionary = {}, params: Dictionary = {}) -> Dictionary:
@@ -153,7 +170,7 @@ static func top_bar_model(state: Dictionary,
 	return {
 		"gold": gold,
 		"total_assets": assets,
-		"action_points": 7,  # shown, not consumed yet (Batch F)
+		"action_points": ActionPoints.points(state),
 		"day": int(state.get("day", 1)),
 		"weather": str(state.get("weather", "sunny")),
 		"weather_name": WEATHER_NAMES.get(str(state.get("weather", "sunny")), ""),
@@ -177,7 +194,7 @@ static func sleep(state: Dictionary, by_id: Dictionary = {},
 		str(state.get("weather", "sunny")))
 	out["weather"] = str(schedule["tomorrow"][0]["weather"])
 	out["period"] = "dawn"
-	out["action_points"] = 7
+	ActionPoints.refill(out, params)
 	# Batch E sleep settlement: rations (arrears hurt loyalty, may
 	# flee), free ticket refreshes (yesterday's expires), recruit
 	# refusals/pressure are day-scoped, identity re-evaluated.
@@ -192,6 +209,27 @@ static func sleep(state: Dictionary, by_id: Dictionary = {},
 				% int(out.get("day_seed", 1))))
 		out["last_ration"] = Progression.settle_rations(
 			out, by_id, params, settle_rng)
+	# Batch F sleep settlement: farm contracts/crops/prices, bank
+	# interest/collection/liquidation, temple countdown expiry,
+	# shop revive listings refresh (rolled on next visit).
+	var batch_f_rng := rng
+	if batch_f_rng == null:
+		batch_f_rng = RandomNumberGenerator.new()
+		batch_f_rng.seed = int(hash("%d:sleep_batch_f"
+			% int(out.get("day_seed", 1))))
+	var farm_result := Farm.daily_update(out, params, batch_f_rng)
+	var bank_result := BankTemple.daily_update(out, by_id, params)
+	var temple_result := BankTemple.temple_daily_update(out)
+	Shop.ensure_shop(out)["listing_day"] = -1
+	Shop.revive_listings(out, params)
+	var sleep_events: Array = []
+	sleep_events.append_array(farm_result.get("events", []))
+	sleep_events.append_array(bank_result.get("events", []))
+	if not (temple_result.get("expired_uids", []) as Array).is_empty():
+		sleep_events.append("神殿有%d隻怪物消失了"
+			% (temple_result["expired_uids"] as Array).size())
+	out["last_sleep_events"] = sleep_events
+	out["last_bank"] = bank_result
 	if not by_id.is_empty():
 		Identity.evaluate(out, by_id, params)
 	return out

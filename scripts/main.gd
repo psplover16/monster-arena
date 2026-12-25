@@ -22,6 +22,12 @@ const Recruit = preload("res://scripts/recruit.gd")
 const Negotiation = preload("res://scripts/negotiation.gd")
 const Banker = preload("res://scripts/banker.gd")
 const Progression = preload("res://scripts/progression.gd")
+const ActionPoints = preload("res://scripts/action_points.gd")
+const Farm = preload("res://scripts/farm.gd")
+const Fishing = preload("res://scripts/fishing.gd")
+const Mining = preload("res://scripts/mining.gd")
+const Shop = preload("res://scripts/shop.gd")
+const BankTemple = preload("res://scripts/bank_temple.gd")
 
 const FAMILY_COLORS := {"dragon": Color(0.95, 0.45, 0.25),
 	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4),
@@ -110,6 +116,21 @@ var banker_rake := 0.08
 var banker_cap := 100
 var banker_result_text := ""
 var sell_confirm_uids: Array = []
+# Batch F screens: farm / fishing / mine / shop / bank / temple
+var sleep_armed := false
+var autoshot_mode := false
+var farm_selected_plot := 0
+var farm_crop_choice := "vegetable"
+var fishing_pending: Dictionary = {}
+var fishing_use_bait := false
+var tug_pos := 0.5
+var shop_tab := "cards"
+var shop_page := 0
+var inv_category := ""
+var inv_zone := "all"
+var inv_sort := "category"
+var inv_page := 0
+var temple_tab := "all"
 
 var ui_layer: Control
 
@@ -127,6 +148,12 @@ func _ready() -> void:
 	Identity.evaluate(state, by_id, params)
 	Identity.ensure_free_ticket(state)
 	formation_draft = (state.get("formation", []) as Array).duplicate(true)
+	ActionPoints.ensure(state, params)
+	Farm.ensure_farm(state, params)
+	Fishing.ensure_fishing(state)
+	Mining.ensure_mining(state)
+	Shop.ensure_shop(state)
+	BankTemple.ensure(state)
 	card_match = Cards.CardMatch.new(params)
 	# Segment-1 card items had no card_id; make the collection usable.
 	var inv: Array = state.get("inventory", [])
@@ -140,6 +167,9 @@ func _ready() -> void:
 	_init_particles()
 	_rebuild_ui()
 	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a.contains("autoshot"):
+			autoshot_mode = true
 	for a in args:
 		if a.begins_with("--autoshot-town="):
 			_autoshot_town(a.trim_prefix("--autoshot-town="))
@@ -155,6 +185,12 @@ func _ready() -> void:
 			_autoshot_batch_e(a.trim_prefix("--autoshot-barracks="), "barracks")
 		elif a.begins_with("--autoshot-banker="):
 			_autoshot_batch_e(a.trim_prefix("--autoshot-banker="), "banker")
+		elif a.begins_with("--autoshot-farm="):
+			_autoshot_batch_f(a.trim_prefix("--autoshot-farm="), "farm")
+		elif a.begins_with("--autoshot-shop="):
+			_autoshot_batch_f(a.trim_prefix("--autoshot-shop="), "shop")
+		elif a.begins_with("--autoshot-bank="):
+			_autoshot_batch_f(a.trim_prefix("--autoshot-bank="), "bank")
 		elif a.begins_with("--autoshot="):
 			_autoshot(a.trim_prefix("--autoshot="))
 
@@ -245,6 +281,39 @@ func _autoshot_batch_e(path: String, which: String) -> void:
 	print("AUTOSHOT saved ", path)
 	get_tree().quit()
 
+func _autoshot_batch_f(path: String, which: String) -> void:
+	# Verification screenshot with a rich in-memory state (no save).
+	state["gold"] = 50000
+	state["action_points"] = 7
+	state["period"] = "morning"
+	Farm.ensure_farm(state, params)
+	Farm.sign_contract(state, 0, 50, params)
+	Farm.plant(state, 0, "vegetable", params)
+	Farm.buyout_plot(state, 1, params)
+	Farm.plant(state, 1, "fruit_tree", params)
+	state["farm"]["plots"][0]["crop"]["age"] = 2
+	if (state.get("army", []) as Array).is_empty():
+		_refresh_market()
+		var demo_cart := {}
+		if not market["normal"].is_empty():
+			Recruit.cart_add(demo_cart, market,
+				str(market["normal"][0]["monster_id"]), 5)
+			Recruit.checkout_cart(state, demo_cart, 0, by_id,
+				params, rng)
+	BankTemple.borrow(state, 3000, by_id, params)
+	if not (state.get("army", []) as Array).is_empty():
+		var dead_ind: Dictionary = state["army"][0]
+		BankTemple.register_death(state, dead_ind,
+			by_id[str(dead_ind["monster_id"])], params)
+	Shop.buy(state, "food:candied", 2, 0, params)
+	Shop.buy(state, "ration", 10, 0, params)
+	enter_facility(which)
+	_rebuild_ui()
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
 func _init_particles() -> void:
 	particles.clear()
 	for i in 90:
@@ -315,7 +384,8 @@ func _rebuild_ui() -> void:
 		_build_negotiation_panel()
 	elif screen == "arena":
 		_build_arena_ui()
-	elif screen in ["recruit", "barracks", "banker"]:
+	elif screen in ["recruit", "barracks", "banker", "farm",
+			"fishing", "mine", "shop", "bank", "temple"]:
 		_build_facility_ui()
 	else:
 		_build_town_ui()
@@ -339,6 +409,8 @@ func _top_bar_text() -> String:
 		"/".join(bar["icons"]), ticket]
 
 func _save() -> void:
+	if autoshot_mode:
+		return  # verification screenshots never touch the save
 	Identity.evaluate(state, by_id, params)
 	SaveGame.save_to(SaveGame.DEFAULT_PATH, state)
 
@@ -374,7 +446,17 @@ func _build_town_ui() -> void:
 		var facs := Flow.facilities_in(current_zone)
 		for i in facs.size():
 			var f: Dictionary = facs[i]
-			var label_text := str(f["name"]) + ("" if f["open"] else "（未開放）")
+			var label_text := str(f["name"]) \
+				+ ActionPoints.facility_suffix(state, str(f["id"]))
+			if str(f["id"]) == "bank":
+				var badge := BankTemple.collection_badge(state, params)
+				if badge["show"]:
+					label_text += "【%s%s】" % [badge["text"],
+						"！" if badge["flashing"] else ""]
+			if str(f["id"]) == "temple":
+				var expiring := BankTemple.expiring_important(state)
+				if not expiring.is_empty():
+					label_text += "【重要區%d隻快消失】" % expiring.size()
 			_button(label_text, Rect2(90 + (i % 2) * 560, 220 + (i / 2) * 120,
 				480, 90), func():
 				var r := Flow.facility_tap(str(f["id"]))
@@ -388,7 +470,17 @@ func _build_town_ui() -> void:
 		_button("回城鎮", Rect2(24, 640, 160, 52), func():
 			screen = "town"
 			_rebuild_ui())
-	_button("睡覺", Rect2(1120, 640, 136, 52), func():
+	var sleep_status := ActionPoints.sleep_status(state)
+	_button(str(sleep_status["label"])
+			+ ("（再按確認）" if sleep_armed else ""),
+			Rect2(1040, 640, 216, 52), func():
+		if bool(sleep_status["needs_confirm"]) and not sleep_armed:
+			sleep_armed = true
+			message = "行動點還剩 %d 點，提早睡？再按一次睡覺確認" \
+				% int(sleep_status["points_left"])
+			_rebuild_ui()
+			return
+		sleep_armed = false
 		state = Flow.sleep(state, by_id, params, rng)
 		broker_day = -1  # new day, new broker roster
 		var weather_line := ""
@@ -414,6 +506,9 @@ func _build_town_ui() -> void:
 		banker_day = -1
 		if weather_line != "":
 			message += "\n" + weather_line
+		var sleep_events: Array = state.get("last_sleep_events", [])
+		if not sleep_events.is_empty():
+			message += "\n" + "；".join(sleep_events.slice(0, 3))
 		_rebuild_ui())
 
 func _build_help() -> void:
@@ -441,8 +536,25 @@ func _build_tutorial() -> void:
 
 # ---------- Arena ----------
 func enter_arena() -> void:
+	var spent := ActionPoints.spend(state, "arena", params)
+	if not spent["ok"]:
+		message = str(spent["hint"])
+		screen = "town"
+		_rebuild_ui()
+		return
+	_save()
 	screen = "arena"
 	message = ""
+	new_match()
+	_rebuild_ui()
+
+func _next_match() -> void:
+	var spent := ActionPoints.spend(state, "arena", params)
+	if not spent["ok"]:
+		message = str(spent["hint"]) + "，回城鎮睡覺吧"
+		_rebuild_ui()
+		return
+	_save()
 	new_match()
 	_rebuild_ui()
 
@@ -532,9 +644,8 @@ func _build_arena_ui() -> void:
 			_button("免費券押右 %d" % ticket_value,
 				Rect2(806, 540, 230, 42), func():
 				_place_free_bet(1), 19)
-		_button("換一場", Rect2(40, 650, 140, 48), func():
-			new_match()
-			_rebuild_ui())
+		_button("換一場（1點）", Rect2(40, 650, 140, 48), func():
+			_next_match())
 		_button("回城鎮", Rect2(196, 650, 140, 48), func():
 			screen = "town"
 			_rebuild_ui())
@@ -573,9 +684,8 @@ func _build_arena_ui() -> void:
 			Color(1, 0.95, 0.7))
 		settle_label.size = Vector2(1100, 96)
 		settle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_button("下一場", Rect2(420, 650, 200, 52), func():
-			new_match()
-			_rebuild_ui(), 24)
+		_button("下一場（1點）", Rect2(420, 650, 200, 52), func():
+			_next_match(), 24)
 		_button("回城鎮", Rect2(650, 650, 200, 52), func():
 			screen = "town"
 			_rebuild_ui(), 24)
@@ -1118,6 +1228,14 @@ func _finish_match() -> void:
 
 # ---------- Batch E facilities (recruit / barracks / banker) ----------
 func enter_facility(which: String) -> void:
+	var facility_id := "banker_hall" if which == "banker" else which
+	var spent := ActionPoints.spend(state, facility_id, params)
+	if not spent["ok"]:
+		message = str(spent["hint"])
+		screen = "town"
+		_rebuild_ui()
+		return
+	_save()
 	screen = which
 	message = ""
 	if which == "recruit":
@@ -1152,7 +1270,9 @@ func _sync_banker_settings() -> void:
 func _build_facility_ui() -> void:
 	_build_top_bar()
 	var titles := {"recruit": "招募市場", "barracks": "軍營派軍區",
-		"banker": "莊家廳"}
+		"banker": "莊家廳", "farm": "農場", "fishing": "漁港",
+		"mine": "礦場", "shop": "商城", "bank": "銀行",
+		"temple": "神殿"}
 	_label(titles[screen], Vector2(24, 52), 30)
 	if message != "":
 		var msg := _label(message, Vector2(300, 56), 19,
@@ -1165,6 +1285,12 @@ func _build_facility_ui() -> void:
 		"recruit": _build_recruit_ui()
 		"barracks": _build_barracks_ui()
 		"banker": _build_banker_ui()
+		"farm": _build_farm_ui()
+		"fishing": _build_fishing_ui()
+		"mine": _build_mine_ui()
+		"shop": _build_shop_ui()
+		"bank": _build_bank_ui()
+		"temple": _build_temple_ui()
 
 const FILTER_FAMILIES: Array = ["", "dragon", "deepsea", "goblin",
 	"undead", "vampire", "demon", "mech", "elf", "lava", "void", "slime"]
@@ -1322,9 +1448,11 @@ func _buy_offer_now(offer: Dictionary, discount_points: int) -> void:
 
 # --- Negotiation panel (face layers + lines, no anger % shown) ---
 func _start_negotiation(kind: String, offer: Dictionary) -> void:
+	# Kinds: cart/elite/boss (recruit), shop, tenant (farm share).
 	var category := "normal" if kind == "cart" else kind
 	var base := Recruit.cart_total(cart) if kind == "cart" \
-		else int(offer.get("price", 0))
+		else (100 if kind == "tenant"
+			else int(offer.get("price", 0)))
 	neg = Negotiation.new(category, base, params, rng)
 	neg_context = {"kind": kind, "offer": offer, "base": base}
 	neg_result = {}
@@ -1333,12 +1461,18 @@ func _start_negotiation(kind: String, offer: Dictionary) -> void:
 
 func _build_negotiation_panel() -> void:
 	var offer: Dictionary = neg_context.get("offer", {})
+	var kind := str(neg_context.get("kind", ""))
 	var target := "整車 %d 隻" % Recruit.cart_count(cart) \
-		if neg_context.get("kind") == "cart" \
-		else str(offer.get("name", ""))
-	_label("殺價談判：%s　原價 %d　折扣上限 %d%%" % [target,
-		int(neg_context.get("base", 0)), neg.cap_points],
-		Vector2(240, 130), 24, Color(1, 0.92, 0.6))
+		if kind == "cart" else str(offer.get("name", ""))
+	if kind == "tenant":
+		target = "地塊%d佃農合約" % int(offer.get("plot_id", 0))
+		_label("佃農談判：%s　地主開價抽 %d%%（不殺價必虧，殺越多賺越多）" % [
+			target, int(offer.get("asking_pct", 70))],
+			Vector2(240, 130), 24, Color(1, 0.92, 0.6))
+	else:
+		_label("殺價談判：%s　原價 %d　折扣上限 %d%%" % [target,
+			int(neg_context.get("base", 0)), neg.cap_points],
+			Vector2(240, 130), 24, Color(1, 0.92, 0.6))
 	var stage := int(neg_result.get("expression_stage", 1))
 	var face: Dictionary = neg_result.get("face",
 		Negotiation.FACES[1])
@@ -1352,11 +1486,17 @@ func _build_negotiation_panel() -> void:
 		Color(0.85, 0.95, 1))
 	line_label.size = Vector2(520, 80)
 	line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label("對方目前讓步：減 %d 點（成交價 %d）　已出價 %d 次" % [
-		neg.counter_points,
-		Negotiation.final_price(int(neg_context["base"]),
-			neg.counter_points), neg.offers],
-		Vector2(560, 290), 20)
+	if kind == "tenant":
+		_label("地主目前讓步：減 %d 點（成交抽 %d%%）　已出價 %d 次" % [
+			neg.counter_points,
+			int(offer.get("asking_pct", 70)) - neg.counter_points,
+			neg.offers], Vector2(560, 290), 20)
+	else:
+		_label("對方目前讓步：減 %d 點（成交價 %d）　已出價 %d 次" % [
+			neg.counter_points,
+			Negotiation.final_price(int(neg_context["base"]),
+				neg.counter_points), neg.offers],
+			Vector2(560, 290), 20)
 	if neg.finished:
 		var outcome := Negotiation.failure_outcome(neg.category)
 		if neg.failed:
@@ -1400,14 +1540,41 @@ func _build_negotiation_panel() -> void:
 func _finish_negotiation(discount_points: int) -> void:
 	show_negotiation = false
 	message = "談判成交：減 %d 點！" % discount_points
-	if neg_context.get("kind") == "cart":
-		_checkout_now(discount_points)
-	else:
-		_buy_offer_now(neg_context["offer"], discount_points)
+	match str(neg_context.get("kind", "")):
+		"cart":
+			_checkout_now(discount_points)
+		"shop":
+			var offer: Dictionary = neg_context["offer"]
+			var r := Shop.buy(state, str(offer["key"]),
+				int(offer.get("qty", 1)), discount_points, params)
+			message = "殺價買到%s，花 %d 金幣" % [r.get("name", ""),
+				int(r.get("paid", 0))] if r["ok"] \
+				else "購買失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui()
+		"tenant":
+			var offer2: Dictionary = neg_context["offer"]
+			var share := int(offer2.get("asking_pct", 70)) \
+				- discount_points
+			var r2 := Farm.sign_contract(state,
+				int(offer2["plot_id"]), share, params)
+			message = "佃農合約成交：抽 %d%%，30天一期" % share \
+				if r2["ok"] else "簽約失敗：" + str(r2["error"])
+			_save()
+			_rebuild_ui()
+		_:
+			_buy_offer_now(neg_context["offer"], discount_points)
 
 func _negotiation_failed() -> void:
 	var kind := str(neg_context.get("kind", ""))
-	if kind in ["elite", "boss"]:
+	if kind == "shop":
+		Shop.mark_haggle_failed(state)
+		_save()
+	elif kind == "tenant":
+		Farm.negotiation_failed(state,
+			int(neg_context["offer"].get("plot_id", 0)), params)
+		_save()
+	elif kind in ["elite", "boss"]:
 		Recruit.mark_refused(state,
 			str(neg_context["offer"].get("offer_id", "")))
 		_save()
@@ -1631,7 +1798,29 @@ func _deploy_battle() -> void:
 		"goblin_blade": _blade_monster(),
 		"small_slime": _monster_by_id("small_slime")})
 	var won := int(result["winner"]) == 0
-	var summaries := Army.apply_battle_result(state, won, params, rng)
+	var dead_uids: Array = []
+	if not won:
+		for entry in state.get("formation", []):
+			for uid in entry.get("uids", []):
+				if rng.randf() < float(params.get(
+						"deploy_death_chance_on_loss", 0.10)):
+					dead_uids.append(int(uid))
+	var summaries := Army.apply_battle_result(state, won, params, rng,
+		dead_uids)
+	var insurance_total := 0
+	if not dead_uids.is_empty():
+		var kept_army: Array = []
+		for ind in state.get("army", []):
+			if dead_uids.has(int(ind["uid"])):
+				var death := BankTemple.register_death(state, ind,
+					by_id[str(ind["monster_id"])], params)
+				insurance_total += int(death["insurance_payout"])
+			else:
+				kept_army.append(ind)
+		state["army"] = kept_army
+		Army._prune_formation(state)
+		formation_draft = (state.get("formation", []) as Array) \
+			.duplicate(true)
 	var starred := 0
 	for summary in summaries:
 		if summary["starred_up"]:
@@ -1639,6 +1828,9 @@ func _deploy_battle() -> void:
 	message = "出戰%s！（%.0f秒）%d隻累積經驗，%d隻升星，忠誠%s" % [
 		"勝利" if won else "敗北", float(result["duration"]),
 		summaries.size(), starred, "上升" if won else "下降"]
+	if not dead_uids.is_empty():
+		message += "　%d隻陣亡送神殿（保險賠 %d）" % [
+			dead_uids.size(), insurance_total]
 	_save()
 	_rebuild_ui()
 
@@ -1727,6 +1919,697 @@ func _build_banker_ui() -> void:
 			int(record["stakes"]), int(record["payout"]),
 			int(record["profit"])])
 	_label("\n".join(lines), Vector2(24, 452), 18)
+
+# ---------- Batch F facilities (farm/fishing/mine/shop/bank/temple) ----------
+func _build_farm_ui() -> void:
+	Farm.ensure_farm(state, params)
+	var sheet := Farm.price_sheet(state, params)
+	var price_parts: Array = []
+	for crop_id in Farm.CROPS:
+		price_parts.append("%s收購%d%s" % [
+			str(Farm.CROPS[crop_id]["name"]),
+			int(sheet[crop_id]["price"]), str(sheet[crop_id]["arrow"])])
+	_label("收購價（每日浮動±20%）：" + "　".join(price_parts),
+		Vector2(24, 92), 18, Color(0.85, 0.95, 0.85))
+	var plots: Array = state["farm"]["plots"]
+	for i in plots.size():
+		var plot: Dictionary = plots[i]
+		var gx := i % 5
+		var gy := i / 5
+		var status := "自有" if bool(plot["owned"]) else (
+			"抽%d%%" % Farm.share_pct(plot)
+			if str(plot["contract"]["status"]) == "active"
+			else "開價%d%%" % Farm.asking_pct(plot))
+		var crop: Dictionary = plot.get("crop", {})
+		var crop_text := ""
+		if not crop.is_empty():
+			crop_text = "\n%s%d天%s%s" % [
+				str(Farm.CROPS[str(crop["crop_id"])]["name"]),
+				int(crop["age"]),
+				"可收" if Farm.crop_ready(plot) else "",
+				"蟲！" if bool(crop.get("pest", false)) else ""]
+		var plot_id := int(plot["id"])
+		_button("%s#%d %s%s" % ["▶" if plot_id == farm_selected_plot
+				else "", plot_id, status, crop_text],
+			Rect2(24 + gx * 104, 126 + gy * 92, 98, 86), func():
+			farm_selected_plot = plot_id
+			_rebuild_ui(), 14)
+	var plot2 := Farm.plot_by_id(state, farm_selected_plot)
+	if plot2.is_empty():
+		return
+	var dx := 560.0
+	var contract: Dictionary = plot2["contract"]
+	_label("地塊#%d　%s" % [farm_selected_plot,
+		"已買斷（全收）" if bool(plot2["owned"])
+		else ("合約抽%d%%，到期第%d天" % [Farm.share_pct(plot2),
+			int(contract["end_day"])]
+			if str(contract["status"]) == "active"
+			else "空置，地主開價抽%d%%（不殺價70%%必虧）"
+				% Farm.asking_pct(plot2))],
+		Vector2(dx, 126), 20, Color(1, 0.92, 0.6))
+	var by := 164.0
+	if not bool(plot2["owned"]) \
+			and str(contract["status"]) != "active":
+		_button("談佃農合約（殺價）", Rect2(dx, by, 220, 44), func():
+			if not Farm.can_haggle(state, plot2):
+				message = "開價被記住，空置滿7天降5點才能再殺價"
+				_rebuild_ui()
+				return
+			_start_negotiation("tenant", {"plot_id": farm_selected_plot,
+				"asking_pct": Farm.asking_pct(plot2)}), 18)
+		_button("照開價租（抽%d%%）" % Farm.asking_pct(plot2),
+			Rect2(dx + 232, by, 200, 44), func():
+			var r := Farm.rent_at_asking(state, farm_selected_plot,
+				params)
+			message = "照開價簽約（抽%d%%，幾乎必虧）" \
+				% Farm.asking_pct(plot2) if r["ok"] \
+				else str(r["error"])
+			_save()
+			_rebuild_ui(), 18)
+		by += 54
+	if not bool(plot2["owned"]):
+		_button("買斷此地 %d金幣" % Farm.buyout_price(state, params),
+			Rect2(dx, by, 220, 44), func():
+			var r := Farm.buyout_plot(state, farm_selected_plot, params)
+			message = "買斷地塊#%d，花 %d 金幣，之後全收" % [
+				farm_selected_plot, int(r.get("price", 0))] if r["ok"] \
+				else "買斷失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 18)
+		by += 54
+	_button("擴充新地 %d金幣（%d/25）" % [
+			Farm.expansion_price(state, params), plots.size()],
+		Rect2(dx, by, 300, 44), func():
+		var r := Farm.buy_expansion(state, params)
+		message = "擴充地塊#%d，花 %d 金幣" % [
+			int(r.get("plot_id", 0)), int(r.get("price", 0))] \
+			if r["ok"] else "擴充失敗：" + str(r["error"])
+		_save()
+		_rebuild_ui(), 18)
+	by += 62
+	var crop2: Dictionary = plot2.get("crop", {})
+	if crop2.is_empty():
+		_label("種植（設施內動作免費，成長睡覺推進）：",
+			Vector2(dx, by), 18)
+		by += 32
+		for crop_id in Farm.CROPS:
+			var cid: String = crop_id
+			var c: Dictionary = Farm.CROPS[cid]
+			_button("%s 種子%d 收成%d 收購%d" % [str(c["name"]),
+					int(c["seed"]), int(c["yield_qty"]),
+					int(c["buyback"])],
+				Rect2(dx, by, 320, 42), func():
+				var r := Farm.plant(state, farm_selected_plot, cid,
+					params)
+				message = "種下%s" % str(c["name"]) if r["ok"] \
+					else "種植失敗：" + str(r["error"])
+				_save()
+				_rebuild_ui(), 17)
+			by += 50
+	else:
+		_label("%s 成長%d天%s%s%s" % [
+			str(Farm.CROPS[str(crop2["crop_id"])]["name"]),
+			int(crop2["age"]),
+			"・可收成" if Farm.crop_ready(plot2) else "",
+			"・已施肥" if bool(crop2.get("fertilized", false)) else "",
+			"・蟲害！" if bool(crop2.get("pest", false)) else ""],
+			Vector2(dx, by), 19)
+		by += 36
+		var actions := [
+			["澆水（雨天自動）", func() -> Dictionary:
+				return Farm.water(state, farm_selected_plot)],
+			["施肥（收成+30%）", func() -> Dictionary:
+				return Farm.apply_fertilizer(state,
+					farm_selected_plot, params)],
+			["除蟲劑清除", func() -> Dictionary:
+				return Farm.apply_pesticide(state,
+					farm_selected_plot, params)],
+			["手動除蟲（收成-10%）", func() -> Dictionary:
+				return Farm.manual_remove_pest(state,
+					farm_selected_plot)],
+			["收成賣NPC", func() -> Dictionary:
+				return Farm.harvest(state, farm_selected_plot, true,
+					params)],
+			["收成留作犒賞食物", func() -> Dictionary:
+				return Farm.harvest(state, farm_selected_plot, false,
+					params)],
+		]
+		for i in actions.size():
+			var action_name: String = actions[i][0]
+			var action_fn: Callable = actions[i][1]
+			_button(action_name,
+				Rect2(dx + (i % 2) * 280, by + (i / 2) * 52, 268, 44),
+				func():
+				var r: Dictionary = action_fn.call()
+				if r["ok"] and r.has("gold_gained"):
+					message = "收成賣出 +%d 金幣（抽成%d%%）" % [
+						int(r["gold_gained"]), int(r["share_pct"])]
+				elif r["ok"] and r.has("food_gained"):
+					message = "收成留作食物 +%d 份" \
+						% int(r["food_gained"])
+				else:
+					message = action_name + ("完成" if r["ok"]
+						else "失敗：" + str(r.get("error", "")))
+				_save()
+				_rebuild_ui(), 17)
+
+func _build_fishing_ui() -> void:
+	Fishing.ensure_fishing(state)
+	var current_rod := Fishing.rod(state)
+	_label("釣竿：%s　誘餌 %d 個　普通魚賣錢（不能犒賞）、稀有魚拆素材%s" % [
+		"%s 剩%d次" % [str(Fishing.RODS[str(
+			current_rod["rod_id"])]["name"]),
+			int(current_rod["uses_left"])]
+			if not current_rod.is_empty() else "無",
+		Fishing.bait_count(state),
+		"　【夜釣稀有率提高】" if ActionPoints.is_night_period(
+			ActionPoints.period(state)) else ""],
+		Vector2(24, 96), 19, Color(0.85, 0.95, 1))
+	var x := 24.0
+	for rod_id in Fishing.RODS:
+		var rid: String = rod_id
+		var rod_info: Dictionary = Fishing.RODS[rid]
+		_button("買%s %d金/%d次/稀有%d%%" % [str(rod_info["name"]),
+				int(rod_info["price"]), int(rod_info["uses"]),
+				int(float(rod_info["rare_rate"]) * 100)],
+			Rect2(x, 136, 300, 46), func():
+			var r := Fishing.buy_rod(state, rid)
+			message = "買了%s" % str(rod_info["name"]) if r["ok"] \
+				else "購買失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		x += 312
+	_button("買誘餌x5（25金）", Rect2(24, 194, 200, 46), func():
+		var r := Fishing.buy_bait(state, 5, params)
+		message = "誘餌 +%d" % Fishing.bait_count(state) if r["ok"] \
+			else "購買失敗：" + str(r["error"])
+		_save()
+		_rebuild_ui(), 18)
+	_button("用誘餌：%s（稀有+5%%）" % ("是" if fishing_use_bait
+			else "否"), Rect2(236, 194, 240, 46), func():
+		fishing_use_bait = not fishing_use_bait
+		_rebuild_ui(), 18)
+	if fishing_pending.is_empty():
+		_button("拋竿！", Rect2(24, 260, 240, 64), func():
+			var r := Fishing.cast(state, ActionPoints.period(state),
+				fishing_use_bait, params, rng)
+			if r["ok"]:
+				fishing_pending = r
+				tug_pos = 0.5
+				message = "有魚咬鉤！拔河判定：把標記移到判定區內再拉竿（越稀有區越小）"
+			else:
+				message = "拋竿失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 24)
+	else:
+		var center := float(fishing_pending["zone_center"])
+		var width := float(fishing_pending["zone_width"])
+		_label("拔河判定區 %.2f–%.2f　標記 %.2f%s" % [
+			center - width / 2.0, center + width / 2.0, tug_pos,
+			"（在區內！）" if absf(tug_pos - center) <= width / 2.0
+				else ""], Vector2(24, 260), 21,
+			Color(1, 0.92, 0.6))
+		_button("◀ 左移", Rect2(24, 300, 140, 50), func():
+			tug_pos = clampf(tug_pos - 0.05, 0.0, 1.0)
+			_rebuild_ui(), 20)
+		_button("右移 ▶", Rect2(176, 300, 140, 50), func():
+			tug_pos = clampf(tug_pos + 0.05, 0.0, 1.0)
+			_rebuild_ui(), 20)
+		_button("拉竿！", Rect2(328, 300, 180, 50), func():
+			var r := Fishing.resolve_tug(state, fishing_pending,
+				tug_pos)
+			message = "釣到%s%s！" % [str(r["fish_name"]),
+				"（稀有，可拆素材）" if bool(r["rare"]) else ""] \
+				if bool(r.get("caught", false)) \
+				else "%s跑掉了…" % str(r.get("fish_name", "魚"))
+			fishing_pending = {}
+			_save()
+			_rebuild_ui(), 22)
+	var counts := Fishing.fish_counts(state)
+	var fish_parts: Array = []
+	for fish_id in counts:
+		var pool: Dictionary = Fishing.RARE_FISH \
+			if Fishing.RARE_FISH.has(fish_id) else Fishing.COMMON_FISH
+		fish_parts.append("%s×%d" % [str(pool[fish_id]["name"]),
+			int(counts[fish_id])])
+	_label("漁獲：" + ("、".join(fish_parts) if not fish_parts.is_empty()
+		else "無") + "　稀有魚素材 %d" % Fishing.material_count(state),
+		Vector2(24, 400), 19)
+	_button("賣掉全部普通魚", Rect2(24, 440, 240, 48), func():
+		var r := Fishing.sell_all_common(state)
+		message = "賣魚 +%d 金幣" % int(r["gold_gained"])
+		_save()
+		_rebuild_ui(), 19)
+	var dx := 288.0
+	for fish_id in Fishing.RARE_FISH:
+		if int(counts.get(fish_id, 0)) <= 0:
+			continue
+		var fid: String = fish_id
+		_button("拆%s素材" % str(Fishing.RARE_FISH[fid]["name"]),
+			Rect2(dx, 440, 220, 48), func():
+			var r := Fishing.dismantle(state, fid)
+			message = "拆出稀有魚素材" if r["ok"] \
+				else "拆解失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		dx += 232
+
+func _build_mine_ui() -> void:
+	Mining.ensure_mining(state)
+	var pick: Dictionary = state["mining"].get("pick", {})
+	_label("礦鎬：%s　石板 %d 塊　一次行動點不限石板、開石板一氣呵成%s" % [
+		"%s 剩%d次" % [str(Mining.PICKS[str(pick["pick_id"])]["name"]),
+			int(pick["uses_left"])] if not pick.is_empty() else "無",
+		Mining.slab_count(state),
+		"　【夜班效率低】" if ActionPoints.is_night_period(
+			ActionPoints.period(state)) else ""],
+		Vector2(24, 96), 19, Color(0.9, 0.9, 1))
+	var x := 24.0
+	for pick_id in Mining.PICKS:
+		var pid: String = pick_id
+		var info: Dictionary = Mining.PICKS[pid]
+		_button("買%s %d金/%d次" % [str(info["name"]),
+				int(info["price"]), int(info["uses"])],
+			Rect2(x, 132, 280, 44), func():
+			var r := Mining.buy_pick(state, pid)
+			message = "買了%s" % str(info["name"]) if r["ok"] \
+				else "購買失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		x += 292
+	x = 24.0
+	for slab_tier in Mining.SLABS:
+		var tier: String = slab_tier
+		var slab_info: Dictionary = Mining.SLABS[tier]
+		_button("買%s %d金（持有%d）" % [str(slab_info["name"]),
+				int(slab_info["price"]),
+				Mining.slab_count(state, tier)],
+			Rect2(x, 186, 290, 44), func():
+			var r := Mining.buy_slab(state, tier, 1)
+			message = "買了%s" % str(slab_info["name"]) if r["ok"] \
+				else "購買失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		x += 302
+	var session: Dictionary = state["mining"].get("session", {})
+	if session.is_empty():
+		var sx := 24.0
+		for slab_tier in Mining.SLABS:
+			if Mining.slab_count(state, slab_tier) <= 0:
+				continue
+			var tier2: String = slab_tier
+			_button("敲%s" % str(Mining.SLABS[tier2]["name"]),
+				Rect2(sx, 246, 220, 50), func():
+				var r := Mining.start_slab(state, tier2,
+					ActionPoints.period(state), params, rng)
+				message = str(r.get("hint", "")) if r["ok"] \
+					else "開石板失敗：" + str(r["error"])
+				_save()
+				_rebuild_ui(), 18)
+			sx += 232
+	else:
+		_label("敲擊中：%s 已敲 %d/%d 下（內層脆弱，敲壞降一階不消失）" % [
+			str(Mining.SLABS[str(session["slab_tier"])]["name"]),
+			int(session["hits_done"]), int(session["hits_needed"])],
+			Vector2(24, 246), 20, Color(1, 0.92, 0.6))
+		_button("敲一下！", Rect2(24, 286, 200, 54), func():
+			var r := Mining.hit_slab(state, params, rng)
+			if bool(r.get("done", false)):
+				message = "%s開出%s！" % [
+					"敲壞降階，" if bool(r["cracked"]) else "",
+					str(r["mineral_name"])]
+			else:
+				message = "敲了 %d/%d 下…" % [int(r["hits_done"]),
+					int(r["hits_needed"])]
+			_save()
+			_rebuild_ui(), 22)
+		_button("放棄（未開部分作廢）", Rect2(236, 286, 260, 54),
+			func():
+			Mining.abandon_session(state)
+			message = "離開礦場，未開完的石板作廢"
+			_save()
+			_rebuild_ui(), 18)
+	# Mineral stock + synthesis (NPC)
+	var stock_parts: Array = []
+	var synth_rows: Array = []
+	for mineral_id in Mining.MINERALS:
+		for quality in Mining.QUALITIES:
+			var count := Mining.mineral_count(state, mineral_id,
+				quality)
+			if count > 0:
+				stock_parts.append("%s%s×%d" % [
+					Mining.QUALITY_NAMES[quality],
+					str(Mining.MINERALS[mineral_id]["name"]), count])
+				if count >= 3 and quality != "special":
+					synth_rows.append([mineral_id, quality])
+	_label("礦物：" + ("、".join(stock_parts)
+		if not stock_parts.is_empty() else "無")
+		+ "　稀有魚素材 %d" % Fishing.material_count(state),
+		Vector2(24, 370), 18)
+	var sy := 404.0
+	for i in mini(synth_rows.size(), 4):
+		var mid: String = synth_rows[i][0]
+		var quality2: String = synth_rows[i][1]
+		_button("合成：3×%s%s→%s卡" % [Mining.QUALITY_NAMES[quality2],
+				str(Mining.MINERALS[mid]["name"]),
+				str(Cards.ATTR_NAMES[str(
+					Mining.MINERALS[mid]["attr"])])],
+			Rect2(24, sy, 380, 42), func():
+			var r := Mining.synthesize_card(state, mid, quality2,
+				params)
+			message = "合成%s！" % str(r.get("card_name", "")) \
+				if r["ok"] else "合成失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		sy += 50
+	_button("NPC合成特殊卡（特級礦+魚素材）", Rect2(440, 404, 360, 42),
+		func():
+		var done := false
+		for mineral_id in Mining.MINERALS:
+			if Mining.mineral_count(state, mineral_id, "special") < 1:
+				continue
+			for item in state.get("inventory", []):
+				if str(item.get("type", "")) == "fish_material":
+					var r := Mining.synthesize_special(state,
+						mineral_id, str(item["material_id"]), "",
+						params)
+					message = "合成%s！" % str(r.get("card_name", "")) \
+						if r["ok"] else "合成失敗：" + str(r["error"])
+					done = true
+					break
+			if done:
+				break
+		if not done:
+			message = "需要1個特級礦物＋1個稀有魚素材"
+		_save()
+		_rebuild_ui(), 17)
+	_button("NPC合成骰子卡（五特級+魚素材3）", Rect2(440, 454, 360, 42),
+		func():
+		var mineral_ids: Array = []
+		for mineral_id in Mining.MINERALS:
+			if Mining.mineral_count(state, mineral_id, "special") >= 1:
+				mineral_ids.append(mineral_id)
+		var material_ids: Array = []
+		for item in state.get("inventory", []):
+			if str(item.get("type", "")) == "fish_material":
+				material_ids.append(str(item["material_id"]))
+		var r := Mining.synthesize_dice(state, mineral_ids.slice(0, 5),
+			material_ids.slice(0, 3), params)
+		message = "合成五色骰子卡！" if r["ok"] \
+			else "合成失敗：" + str(r["error"])
+		_save()
+		_rebuild_ui(), 17)
+	_button("賣掉全部低/中級礦物", Rect2(440, 504, 360, 42), func():
+		var total := 0
+		for mineral_id in Mining.MINERALS:
+			for quality in ["low", "mid"]:
+				var r := Mining.sell_mineral(state, mineral_id,
+					quality, 999999)
+				if r["ok"]:
+					total += int(r["gold_gained"])
+		message = "賣礦 +%d 金幣" % total
+		_save()
+		_rebuild_ui(), 17)
+
+func _build_shop_ui() -> void:
+	var tabs := [["cards", "干預卡"], ["food", "犒賞食物"],
+		["materials", "素材"], ["revive", "復活道具"],
+		["inventory", "道具欄"]]
+	for i in tabs.size():
+		var tab_id: String = tabs[i][0]
+		_button("%s%s" % ["▶" if shop_tab == tab_id else "",
+				str(tabs[i][1])],
+			Rect2(24 + i * 170, 92, 160, 44), func():
+			shop_tab = tab_id
+			shop_page = 0
+			inv_page = 0
+			_rebuild_ui(), 19)
+	if not Shop.can_trade(state):
+		_label("殺價失敗：本行動點拒絕交易（下個行動點恢復）",
+			Vector2(900, 100), 18, Color(1, 0.6, 0.5))
+	if shop_tab == "inventory":
+		_build_inventory_ui()
+		return
+	var entries := Shop.catalog(state, params, shop_tab)
+	if entries.is_empty():
+		_label("今日無限時上架（復活券普通10%/菁英5%/Boss2%機率出現）",
+			Vector2(24, 170), 20)
+	var page_size := 8
+	var pages := maxi(1, int(ceil(float(entries.size())
+		/ float(page_size))))
+	shop_page = clampi(shop_page, 0, pages - 1)
+	for i in page_size:
+		var idx := shop_page * page_size + i
+		if idx >= entries.size():
+			break
+		var entry: Dictionary = entries[idx]
+		var y := 150 + i * 56
+		_label("%s　%d金幣　%s" % [str(entry["name"]),
+			int(entry["price"]), str(entry["desc"])],
+			Vector2(24, y + 8), 18)
+		var key := str(entry["key"])
+		_button("購買", Rect2(880, y, 110, 44), func():
+			var r := Shop.buy(state, key, 1, 0, params)
+			message = "買到%s，花 %d 金幣" % [str(entry["name"]),
+				int(r.get("paid", 0))] if r["ok"] \
+				else "購買失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 18)
+		_button("殺價", Rect2(1002, y, 110, 44), func():
+			if not Shop.can_trade(state):
+				message = "本行動點拒絕交易"
+				_rebuild_ui()
+				return
+			_start_negotiation("shop", {"key": key, "qty": 1,
+				"name": str(entry["name"]),
+				"price": int(entry["price"])}), 18)
+		if key == "ration":
+			_button("買10份", Rect2(1124, y, 110, 44), func():
+				var r := Shop.buy(state, key, 10, 0, params)
+				message = "口糧+10，花 %d 金幣" % int(r.get("paid", 0)) \
+					if r["ok"] else "購買失敗：" + str(r["error"])
+				_save()
+				_rebuild_ui(), 18)
+	if pages > 1:
+		_button("上一頁", Rect2(24, 606, 120, 42), func():
+			shop_page = maxi(0, shop_page - 1)
+			_rebuild_ui(), 18)
+		_button("下一頁 %d/%d" % [shop_page + 1, pages],
+			Rect2(156, 606, 160, 42), func():
+			shop_page = mini(pages - 1, shop_page + 1)
+			_rebuild_ui(), 18)
+
+func _build_inventory_ui() -> void:
+	var cat_options := ["", "cards", "food", "materials", "revive"]
+	var cat_names := {"": "全部", "cards": "干預卡", "food": "食物",
+		"materials": "素材", "revive": "復活道具"}
+	_button("分類：%s" % cat_names[inv_category],
+		Rect2(24, 146, 200, 42), func():
+		var idx := cat_options.find(inv_category)
+		inv_category = cat_options[(idx + 1) % cat_options.size()]
+		inv_page = 0
+		_rebuild_ui(), 18)
+	var zone_options := ["all", "frequent", "infrequent"]
+	var zone_names := {"all": "全部", "frequent": "常用區",
+		"infrequent": "不常用區"}
+	_button("專區：%s" % zone_names[inv_zone],
+		Rect2(236, 146, 200, 42), func():
+		var idx := zone_options.find(inv_zone)
+		inv_zone = zone_options[(idx + 1) % zone_options.size()]
+		inv_page = 0
+		_rebuild_ui(), 18)
+	var sort_options := ["category", "name", "value", "count"]
+	var sort_names := {"category": "分類", "name": "名稱",
+		"value": "價值", "count": "數量"}
+	_button("排序：%s" % sort_names[inv_sort],
+		Rect2(448, 146, 200, 42), func():
+		var idx := sort_options.find(inv_sort)
+		inv_sort = sort_options[(idx + 1) % sort_options.size()]
+		_rebuild_ui(), 18)
+	var rows := Shop.inventory_rows(state, params,
+		{"category": inv_category, "zone": inv_zone},
+		[inv_sort, "name"])
+	_label("道具欄無上限，共 %d 種" % rows.size(),
+		Vector2(680, 154), 18)
+	var page_size := 7
+	var pages := maxi(1, int(ceil(float(rows.size())
+		/ float(page_size))))
+	inv_page = clampi(inv_page, 0, pages - 1)
+	for i in page_size:
+		var idx := inv_page * page_size + i
+		if idx >= rows.size():
+			break
+		var row: Dictionary = rows[idx]
+		var y := 202 + i * 54
+		_label("[%s] %s ×%d（價值%d）%s" % [
+			Shop.CATEGORY_NAMES.get(str(row["category"]), ""),
+			str(row["name"]), int(row["count"]), int(row["value"]),
+			" ★常用" if bool(row["frequent"]) else ""],
+			Vector2(24, y + 8), 18)
+		var row_key := str(row["key"])
+		var is_frequent := bool(row["frequent"])
+		_button("取消常用" if is_frequent else "標常用",
+			Rect2(760, y, 140, 42), func():
+			Shop.set_item_flag(state, row_key, "frequent",
+				not is_frequent)
+			_save()
+			_rebuild_ui(), 17)
+		_button("丟垃圾桶", Rect2(912, y, 140, 42), func():
+			Shop.set_item_flag(state, row_key, "trash", true)
+			_save()
+			_rebuild_ui(), 17)
+	if pages > 1:
+		_button("上一頁", Rect2(24, 596, 120, 42), func():
+			inv_page = maxi(0, inv_page - 1)
+			_rebuild_ui(), 18)
+		_button("下一頁 %d/%d" % [inv_page + 1, pages],
+			Rect2(156, 596, 160, 42), func():
+			inv_page = mini(pages - 1, inv_page + 1)
+			_rebuild_ui(), 18)
+
+func _build_bank_ui() -> void:
+	BankTemple.ensure(state)
+	var status := BankTemple.loan_status(state, params)
+	var limit := BankTemple.loan_limit(state, by_id, params)
+	if bool(status.get("active", false)):
+		_label("貸款餘額 %d（本金%d）　利率 %.0f%%/天　%s" % [
+			int(status["balance"]), int(status["principal"]),
+			float(status["rate"]) * 100.0,
+			"催收中！剩%d天，期滿強制清算" % int(
+				status["collection_days_left"])
+				if str(status["phase"]) != "active"
+				else "到期第%d天（剩%d天）" % [int(status["due_day"]),
+					int(status["days_left"])]],
+			Vector2(24, 100), 21,
+			Color(1, 0.6, 0.5) if str(status["phase"]) != "active"
+				else Color(1, 0.92, 0.6))
+	else:
+		_label("無貸款　貸款額度 %d（總資產50%%）・日息1%%・期限7天・催收3天2%%" \
+			% limit, Vector2(24, 100), 20)
+	var bx := 24.0
+	for amount in [500, 1000, 3000]:
+		var amt: int = amount
+		_button("借 %d" % amt, Rect2(bx, 146, 150, 48), func():
+			var r := BankTemple.borrow(state, amt, by_id, params)
+			message = "貸款 %d 入帳，到期第%d天" % [amt,
+				int(r.get("due_day", 0))] if r["ok"] \
+				else "貸款失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 19)
+		bx += 162
+	_button("借滿額度", Rect2(bx, 146, 170, 48), func():
+		var r := BankTemple.borrow(state, limit, by_id, params)
+		message = "貸款 %d 入帳" % limit if r["ok"] \
+			else "貸款失敗：" + str(r["error"])
+		_save()
+		_rebuild_ui(), 19)
+	_button("還款 500", Rect2(24, 206, 150, 48), func():
+		var r := BankTemple.repay(state, 500)
+		message = "還款 %d%s" % [int(r.get("paid", 0)),
+			"，貸款清償" if bool(r.get("cleared", false)) else ""] \
+			if r["ok"] else "還款失敗：" + str(r["error"])
+		_save()
+		_rebuild_ui(), 19)
+	_button("全額還清", Rect2(186, 206, 170, 48), func():
+		var r := BankTemple.repay(state, 999999999)
+		message = "還款 %d，貸款清償" % int(r.get("paid", 0)) \
+			if r["ok"] else "還款失敗：" + str(r["error"])
+		_save()
+		_rebuild_ui(), 19)
+	if bool(status.get("active", false)):
+		var preview := BankTemple.liquidation_preview(state, by_id,
+			params)
+		var lines: Array = ["強制清算預告（順序：道具→未編入→編制普通→菁英→Boss，折價變賣只賣到湊足欠款）："]
+		for i in mini(preview.size(), 4):
+			lines.append("・%s 折價 %d" % [str(preview[i]["label"]),
+				int(preview[i]["value"])])
+		var preview_label := _label("\n".join(lines),
+			Vector2(24, 272), 17, Color(1, 0.85, 0.6))
+		preview_label.size = Vector2(700, 170)
+	# Insurance desk
+	_label("保險：全額投保保費價值15%賠100%／部分8%賠50%（對手越強保費越高）",
+		Vector2(24, 452), 18, Color(0.85, 0.95, 1))
+	var army: Array = state.get("army", [])
+	for i in mini(army.size(), 4):
+		var ind: Dictionary = army[i]
+		var uid := int(ind["uid"])
+		var m: Dictionary = by_id[str(ind["monster_id"])]
+		var y := 486 + i * 44
+		var policy: Dictionary = state["insurance"]["policies"].get(
+			str(uid), {})
+		_label("%s %d星 價值%d %s" % [str(m["name"]),
+			int(ind["stars"]),
+			Army.individual_value(ind, m, params),
+			"已投保（%s）" % str(policy["plan"])
+				if not policy.is_empty() else "未投保"],
+			Vector2(24, y + 6), 17)
+		_button("全額投保", Rect2(560, y, 140, 40), func():
+			var r := BankTemple.buy_insurance(state, uid, "full",
+				1.0, by_id, params)
+			message = "全額投保，保費 %d" % int(r.get("premium", 0)) \
+				if r["ok"] else "投保失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		_button("部分投保", Rect2(712, y, 140, 40), func():
+			var r := BankTemple.buy_insurance(state, uid, "partial",
+				1.0, by_id, params)
+			message = "部分投保，保費 %d" % int(r.get("premium", 0)) \
+				if r["ok"] else "投保失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+
+func _build_temple_ui() -> void:
+	BankTemple.ensure(state)
+	var tabs := [["all", "全部"], ["important", "重要區"],
+		["trash", "垃圾桶區"]]
+	for i in tabs.size():
+		var tab_id: String = tabs[i][0]
+		_button("%s%s" % ["▶" if temple_tab == tab_id else "",
+				str(tabs[i][1])],
+			Rect2(24 + i * 170, 92, 160, 44), func():
+			temple_tab = tab_id
+			_rebuild_ui(), 19)
+	_label("復活保留星級/等級/忠誠；復活費招募價80%每星+10%；延遲費逐日遞增上限50%",
+		Vector2(560, 100), 17, Color(0.85, 0.9, 1))
+	var dead := BankTemple.dead_list(state, temple_tab)
+	if dead.is_empty():
+		_label("神殿目前沒有等待復活的怪物（出戰陣亡會送來這裡）",
+			Vector2(24, 170), 20)
+	for i in mini(dead.size(), 7):
+		var entry: Dictionary = dead[i]
+		var uid := int(entry["uid"])
+		var m: Dictionary = by_id.get(str(entry["monster_id"]), {})
+		var cost := BankTemple.revive_cost(state, entry, params)
+		var y := 150 + i * 66
+		_label("%s %d星 忠誠%d　消失倒數%d天　復活費%d+延遲費%d=%d%s" % [
+			str(m.get("name", entry["monster_id"])),
+			int(entry["stars"]), int(entry["loyalty"]),
+			int(cost["days_left"]), int(cost["fee"]),
+			int(cost["delay_fee"]), int(cost["total"]),
+			"　★重要" if bool(entry.get("important", false)) else ""],
+			Vector2(24, y + 8), 18)
+		_button("復活", Rect2(700, y, 100, 44), func():
+			var r := BankTemple.revive(state, uid, params)
+			message = "復活成功，花 %d 金幣" % int(r.get("paid", 0)) \
+				if r["ok"] else "復活失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 18)
+		_button("用復活券", Rect2(812, y, 120, 44), func():
+			var r := BankTemple.revive(state, uid, params, true)
+			message = "用復活券復活（延遲費 %d）" % int(r.get("paid", 0)) \
+				if r["ok"] else "復活失敗：" + str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		_button("沙漏+3天", Rect2(944, y, 120, 44), func():
+			var r := BankTemple.use_hourglass(state, uid, params)
+			message = "延時沙漏：倒數延長3天" if r["ok"] \
+				else str(r["error"])
+			_save()
+			_rebuild_ui(), 17)
+		_button("重要標記", Rect2(1076, y, 120, 44), func():
+			BankTemple.toggle_important(state, uid)
+			_save()
+			_rebuild_ui(), 17)
 
 # ---------- Drawing ----------
 func _draw() -> void:

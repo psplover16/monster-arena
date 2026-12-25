@@ -12,7 +12,7 @@ static func default_state() -> Dictionary:
 		"day": 1,
 		"day_seed": 20261225,
 		"weather": "sunny",
-		"period": "morning",
+		"period": "dawn",
 		"action_points": 7,
 		"tutorial_done": false,
 		"demo_mode": true,
@@ -26,6 +26,14 @@ static func default_state() -> Dictionary:
 		"recruit_refused": [],
 		"next_uid": 1,
 		"own_match_id": "",
+		"action_day": 1,
+		"farm": {},
+		"fishing": {},
+		"mining": {},
+		"shop": {},
+		"bank": {},
+		"temple": {},
+		"insurance": {},
 		"settings": {"sound": true, "language": "zh_Hant"},
 	}
 
@@ -67,14 +75,16 @@ static func load_from(path: String) -> Dictionary:
 	state["version"] = SAVE_VERSION
 	# JSON numbers arrive as float; normalise int fields.
 	for k in ["gold", "total_assets", "day", "day_seed", "action_points",
-			"next_uid"]:
+			"next_uid", "action_day"]:
 		state[k] = int(state.get(k, 0))
 	if typeof(state.get("inventory")) != TYPE_ARRAY:
 		state["inventory"] = []
 	for k in ["army", "formation", "banker_history", "recruit_refused"]:
 		if typeof(state.get(k)) != TYPE_ARRAY:
 			state[k] = []
-	for k in ["unlocked", "free_ticket", "recruit_pressure"]:
+	for k in ["unlocked", "free_ticket", "recruit_pressure",
+			"farm", "fishing", "mining", "shop", "bank", "temple",
+			"insurance"]:
 		if typeof(state.get(k)) != TYPE_DICTIONARY:
 			state[k] = {}
 	return {"ok": true, "state": state, "migrated": version < SAVE_VERSION}

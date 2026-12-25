@@ -85,6 +85,7 @@ static func discount_cap(p_category: String,
 		"elite": return int(p_params.get("discount_cap_elite", 20))
 		"boss": return int(p_params.get("discount_cap_boss", 10))
 		"shop": return int(p_params.get("discount_cap_shop", 30))
+		"tenant": return int(p_params.get("discount_cap_tenant", 30))
 	return 30
 
 ## Anger probability for the n-th offer (1-based). Offers 1-2 are
@@ -118,6 +119,9 @@ static func failure_outcome(p_category: String) -> Dictionary:
 		"shop":
 			return {"can_buy": false, "discount_points": 0,
 				"text": "殺價失敗，本行動點拒絕交易"}
+		"tenant":
+			return {"can_buy": true, "discount_points": 0,
+				"text": "殺價失敗，開價被記住：照開價租或空置7天降5點再談"}
 	return {"can_buy": false, "discount_points": 0, "text": "談判失敗"}
 
 func _stage_for(ask: int) -> int:

@@ -650,8 +650,8 @@ func run(h) -> void:
 		"E barracks facility opens")
 	h.eq(Flow.facility_tap("banker_hall")["action"], "open_banker",
 		"E banker facility opens")
-	h.eq(Flow.facility_tap("farm")["action"], "locked",
-		"E farm still locked (Batch F)")
+	h.eq(Flow.facility_tap("farm")["action"], "open_farm",
+		"E farm opens in Batch F")
 	var bar := Flow.top_bar_model(banker_state, by_id, params)
 	h.eq(str(bar["title"]), "莊家", "E top bar banker title")
 	h.check(int(bar["total_assets"]) >= int(bar["gold"]),

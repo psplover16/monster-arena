@@ -23,6 +23,7 @@ const SUITES := [
 	"res://tests/test_batch_c_cards.gd",
 	"res://tests/test_batch_d_families.gd",
 	"res://tests/test_batch_e.gd",
+	"res://tests/test_batch_f.gd",
 ]
 
 func _init() -> void:
