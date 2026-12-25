@@ -10,6 +10,8 @@ const TeamGen = preload("res://scripts/team_gen.gd")
 const Weather = preload("res://scripts/weather.gd")
 const RngStreams = preload("res://scripts/rng_streams.gd")
 const InfoBroker = preload("res://scripts/info_broker.gd")
+const Identity = preload("res://scripts/identity.gd")
+const Progression = preload("res://scripts/progression.gd")
 
 const VIEWPORT := Vector2i(1280, 720)
 const ARENA_RECT := Rect2(40, 84, 1120, 452)
@@ -108,19 +110,19 @@ static func town_zones() -> Array:
 const FACILITIES := {
 	"賭博區": [
 		{"id": "arena", "name": "鬥獸場", "open": true},
-		{"id": "banker_hall", "name": "莊家廳", "open": false},
+		{"id": "banker_hall", "name": "莊家廳", "open": true},
 	],
 	"生活區": [
 		{"id": "bank", "name": "銀行", "open": false},
 		{"id": "temple", "name": "神殿", "open": false},
 		{"id": "shop", "name": "商城", "open": false},
-		{"id": "barracks", "name": "軍營派軍區", "open": false},
+		{"id": "barracks", "name": "軍營派軍區", "open": true},
 	],
 	"打工區": [
 		{"id": "farm", "name": "農場", "open": false},
 		{"id": "fishing", "name": "漁港", "open": false},
 		{"id": "mine", "name": "礦場", "open": false},
-		{"id": "recruit", "name": "招募市場", "open": false},
+		{"id": "recruit", "name": "招募市場", "open": true},
 	],
 }
 
@@ -128,24 +130,42 @@ static func facilities_in(zone: String) -> Array:
 	return FACILITIES.get(zone, []).duplicate(true)
 
 static func facility_tap(facility_id: String) -> Dictionary:
-	if facility_id == "arena":
-		return {"action": "open_arena", "hint": ""}
+	match facility_id:
+		"arena":
+			return {"action": "open_arena", "hint": ""}
+		"banker_hall":
+			return {"action": "open_banker", "hint": ""}
+		"barracks":
+			return {"action": "open_barracks", "hint": ""}
+		"recruit":
+			return {"action": "open_recruit", "hint": ""}
 	return {"action": "locked", "hint": "未開放（完整版逐步開放）"}
 
-static func top_bar_model(state: Dictionary) -> Dictionary:
+static func top_bar_model(state: Dictionary,
+		by_id: Dictionary = {}, params: Dictionary = {}) -> Dictionary:
 	var gold := int(state.get("gold", 0))
+	# Batch E: total assets = gold + army + items; identity title is
+	# the highest unlocked qualification (sticky).
+	var assets := Identity.total_assets(state, by_id, params) \
+		if not by_id.is_empty() else int(state.get("total_assets", gold))
+	var title := Identity.title(state, by_id, params) \
+		if not by_id.is_empty() else ("閒家" if gold >= 1000 else "乞丐")
 	return {
 		"gold": gold,
-		"total_assets": gold,
-		"action_points": 7,  # shown, not consumed in segment 1
+		"total_assets": assets,
+		"action_points": 7,  # shown, not consumed yet (Batch F)
 		"day": int(state.get("day", 1)),
 		"weather": str(state.get("weather", "sunny")),
 		"weather_name": WEATHER_NAMES.get(str(state.get("weather", "sunny")), ""),
 		"period_name": PERIOD_NAMES.get(str(state.get("period", "morning")), ""),
-		"title": "閒家" if gold >= 1000 else "乞丐",
+		"title": title,
+		"icons": Identity.unlocked_icons(state, by_id, params),
+		"free_ticket": Identity.free_ticket_available(state),
 	}
 
-static func sleep(state: Dictionary) -> Dictionary:
+static func sleep(state: Dictionary, by_id: Dictionary = {},
+		params: Dictionary = {},
+		rng: RandomNumberGenerator = null) -> Dictionary:
 	var out := state.duplicate(true)
 	out["day"] = int(out.get("day", 1)) + 1
 	out["day_seed"] = int(out.get("day_seed", 1)) + 1
@@ -158,6 +178,22 @@ static func sleep(state: Dictionary) -> Dictionary:
 	out["weather"] = str(schedule["tomorrow"][0]["weather"])
 	out["period"] = "dawn"
 	out["action_points"] = 7
+	# Batch E sleep settlement: rations (arrears hurt loyalty, may
+	# flee), free ticket refreshes (yesterday's expires), recruit
+	# refusals/pressure are day-scoped, identity re-evaluated.
+	out["recruit_refused"] = []
+	out["recruit_pressure"] = {}
+	Identity.ensure_free_ticket(out)
+	if not by_id.is_empty() and not (out.get("army", []) as Array).is_empty():
+		var settle_rng := rng
+		if settle_rng == null:
+			settle_rng = RandomNumberGenerator.new()
+			settle_rng.seed = int(hash("%d:sleep_ration"
+				% int(out.get("day_seed", 1))))
+		out["last_ration"] = Progression.settle_rations(
+			out, by_id, params, settle_rng)
+	if not by_id.is_empty():
+		Identity.evaluate(out, by_id, params)
 	return out
 
 static func particle_kind(weather: String) -> String:

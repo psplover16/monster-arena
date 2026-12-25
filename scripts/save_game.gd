@@ -17,13 +17,25 @@ static func default_state() -> Dictionary:
 		"tutorial_done": false,
 		"demo_mode": true,
 		"inventory": [],
+		"army": [],
+		"formation": [],
+		"unlocked": {},
+		"free_ticket": {},
+		"banker_history": [],
+		"recruit_pressure": {},
+		"recruit_refused": [],
+		"next_uid": 1,
+		"own_match_id": "",
 		"settings": {"sound": true, "language": "zh_Hant"},
 	}
 
 static func save_to(path: String, state: Dictionary) -> Dictionary:
 	var to_save := state.duplicate(true)
 	to_save["version"] = SAVE_VERSION
-	to_save["total_assets"] = int(to_save.get("gold", 0))
+	# Batch E: total assets = gold + army + items, maintained by
+	# identity.evaluate; keep it, only fall back to gold if absent.
+	if not to_save.has("total_assets"):
+		to_save["total_assets"] = int(to_save.get("gold", 0))
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -54,8 +66,15 @@ static func load_from(path: String) -> Dictionary:
 		state[k] = data[k]
 	state["version"] = SAVE_VERSION
 	# JSON numbers arrive as float; normalise int fields.
-	for k in ["gold", "total_assets", "day", "day_seed", "action_points"]:
+	for k in ["gold", "total_assets", "day", "day_seed", "action_points",
+			"next_uid"]:
 		state[k] = int(state.get(k, 0))
 	if typeof(state.get("inventory")) != TYPE_ARRAY:
 		state["inventory"] = []
+	for k in ["army", "formation", "banker_history", "recruit_refused"]:
+		if typeof(state.get(k)) != TYPE_ARRAY:
+			state[k] = []
+	for k in ["unlocked", "free_ticket", "recruit_pressure"]:
+		if typeof(state.get(k)) != TYPE_DICTIONARY:
+			state[k] = {}
 	return {"ok": true, "state": state, "migrated": version < SAVE_VERSION}

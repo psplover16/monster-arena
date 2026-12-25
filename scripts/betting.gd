@@ -71,6 +71,25 @@ func place_bet(side: int, amount: int, odds: float) -> Dictionary:
 	_tickets.append(ticket)
 	return {"ok": true, "ticket": ticket}
 
+## Daily free ticket bet (SDD 16.1): stake paid by the ticket,
+## winnings/cashout paid as normal. One ticket per day is enforced
+## by identity.gd; here it is just a zero-cost ticket.
+func place_free_bet(side: int, amount: int, odds: float) -> Dictionary:
+	if settled or not betting_open:
+		return {"ok": false, "error": "betting closed"}
+	if side != 0 and side != 1:
+		return {"ok": false, "error": "invalid side"}
+	if amount <= 0:
+		return {"ok": false, "error": "invalid amount"}
+	var ticket := {
+		"id": _next_id, "side": side, "stake": amount,
+		"odds": odds, "status": "active", "cashout_amount": 0,
+		"free": true,
+	}
+	_next_id += 1
+	_tickets.append(ticket)
+	return {"ok": true, "ticket": ticket}
+
 func active_tickets() -> Array:
 	var out: Array = []
 	for t in _tickets:

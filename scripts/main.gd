@@ -16,6 +16,12 @@ const SpriteView = preload("res://scripts/sprite_view.gd")
 const InfoBroker = preload("res://scripts/info_broker.gd")
 const Cards = preload("res://scripts/intervention_cards.gd")
 const NpcCards = preload("res://scripts/npc_cards.gd")
+const Identity = preload("res://scripts/identity.gd")
+const Army = preload("res://scripts/army.gd")
+const Recruit = preload("res://scripts/recruit.gd")
+const Negotiation = preload("res://scripts/negotiation.gd")
+const Banker = preload("res://scripts/banker.gd")
+const Progression = preload("res://scripts/progression.gd")
 
 const FAMILY_COLORS := {"dragon": Color(0.95, 0.45, 0.25),
 	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4),
@@ -80,6 +86,31 @@ var broker_day := -1
 var show_brokers := false
 var info_reports: Array = []  # recent "【name・kind】text" strings
 
+var by_id: Dictionary = {}
+# Batch E screens: recruit / barracks / banker
+var market: Dictionary = {}
+var market_day := -1
+var cart: Dictionary = {}
+var recruit_tab := "normal"
+var recruit_filter: Dictionary = {}
+var army_filter: Dictionary = {}
+var army_page := 0
+var selected_uids: Dictionary = {}
+var selected_uid := -1
+var formation_draft: Array = []
+var show_negotiation := false
+var neg = null
+var neg_context: Dictionary = {}
+var neg_result: Dictionary = {}
+var neg_input: LineEdit = null
+var banker_matches: Array = []
+var banker_day := -1
+var banker_idx := 0
+var banker_rake := 0.08
+var banker_cap := 100
+var banker_result_text := ""
+var sell_confirm_uids: Array = []
+
 var ui_layer: Control
 
 func _ready() -> void:
@@ -87,10 +118,15 @@ func _ready() -> void:
 	rng.randomize()
 	var loaded := SaveGame.load_from(SaveGame.DEFAULT_PATH)
 	state = loaded["state"]
-	monsters = MonsterData.load_from("res://data/monsters.json")["monsters"]
+	var monster_data := MonsterData.load_from("res://data/monsters.json")
+	monsters = monster_data["monsters"]
+	by_id = monster_data["by_id"]
 	params = Balance.load_from("res://config/balance.cfg")["params"]
 	tutorial = Flow.tutorial_state(bool(state.get("tutorial_done", false)))
 	broker_session = InfoBroker.new(params, int(state.get("day_seed", 1)))
+	Identity.evaluate(state, by_id, params)
+	Identity.ensure_free_ticket(state)
+	formation_draft = (state.get("formation", []) as Array).duplicate(true)
 	card_match = Cards.CardMatch.new(params)
 	# Segment-1 card items had no card_id; make the collection usable.
 	var inv: Array = state.get("inventory", [])
@@ -113,6 +149,12 @@ func _ready() -> void:
 			_autoshot_cards(a.trim_prefix("--autoshot-cards="))
 		elif a.begins_with("--autoshot-tier4="):
 			_autoshot_tier4(a.trim_prefix("--autoshot-tier4="))
+		elif a.begins_with("--autoshot-recruit="):
+			_autoshot_batch_e(a.trim_prefix("--autoshot-recruit="), "recruit")
+		elif a.begins_with("--autoshot-barracks="):
+			_autoshot_batch_e(a.trim_prefix("--autoshot-barracks="), "barracks")
+		elif a.begins_with("--autoshot-banker="):
+			_autoshot_batch_e(a.trim_prefix("--autoshot-banker="), "banker")
 		elif a.begins_with("--autoshot="):
 			_autoshot(a.trim_prefix("--autoshot="))
 
@@ -170,6 +212,34 @@ func _autoshot_brokers(path: String) -> void:
 func _autoshot_town(path: String) -> void:
 	tutorial = Flow.tutorial_skip()
 	_rebuild_ui()
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
+func _autoshot_batch_e(path: String, which: String) -> void:
+	# Verification screenshot with a rich in-memory state (no save).
+	state["gold"] = 30000
+	Identity.evaluate(state, by_id, params)
+	if (state.get("army", []) as Array).is_empty():
+		var demo_cart := {}
+		_refresh_market()
+		if not market["normal"].is_empty():
+			Recruit.cart_add(demo_cart, market,
+				str(market["normal"][0]["monster_id"]), 10)
+			Recruit.checkout_cart(state, demo_cart, 0, by_id, params, rng)
+		Army.bulk_enlist(state,
+			[str(state["army"][0]["monster_id"])] if not state["army"].is_empty() else [],
+			by_id, params)
+		formation_draft = (state.get("formation", []) as Array).duplicate(true)
+	enter_facility(which)
+	if which == "recruit" and not market["normal"].is_empty():
+		Recruit.cart_add(cart, market,
+			str(market["normal"][0]["monster_id"]), 5)
+		_start_negotiation("cart", {})
+		neg.offer(35)
+		neg_result = neg.offer(30)
+		_rebuild_ui()
 	await get_tree().create_timer(0.6).timeout
 	get_viewport().get_texture().get_image().save_png(path)
 	print("AUTOSHOT saved ", path)
@@ -237,24 +307,44 @@ func _button(text: String, rect: Rect2, callable: Callable,
 
 func _rebuild_ui() -> void:
 	_clear_ui()
-	if screen == "arena":
+	neg_input = null
+	if show_negotiation:
+		# Negotiation panel replaces the facility UI underneath so
+		# market buttons never draw over the seller's face/lines.
+		_build_top_bar()
+		_build_negotiation_panel()
+	elif screen == "arena":
 		_build_arena_ui()
+	elif screen in ["recruit", "barracks", "banker"]:
+		_build_facility_ui()
 	else:
 		_build_town_ui()
 	if show_help:
 		_build_help()
-	if not tutorial.get("done", true) and screen != "arena":
+	if not tutorial.get("done", true) and screen in ["town", "zone"]:
 		_build_tutorial()
 	queue_redraw()
 
 func _top_bar_text() -> String:
-	var bar := Flow.top_bar_model(state)
+	var bar := Flow.top_bar_model(state, by_id, params)
 	var gold := int(bar["gold"])
+	var assets := int(bar["total_assets"])
 	if screen == "arena" and phase == "fight" and betting != null:
+		assets += betting.balance - gold
 		gold = betting.balance  # live balance incl. instant cashout
-	return "金幣 %d　總資產 %d　行動點 %d　第%d天 %s %s　身分：%s" % [
-		gold, gold, bar["action_points"], bar["day"],
-		bar["period_name"], bar["weather_name"], bar["title"]]
+	var ticket := "　免費券1張" if bar["free_ticket"] else ""
+	return "金幣 %d　總資產 %d　行動點 %d　第%d天 %s %s　身分：%s（%s）%s" % [
+		gold, assets, bar["action_points"], bar["day"],
+		bar["period_name"], bar["weather_name"], bar["title"],
+		"/".join(bar["icons"]), ticket]
+
+func _save() -> void:
+	Identity.evaluate(state, by_id, params)
+	SaveGame.save_to(SaveGame.DEFAULT_PATH, state)
+
+func _announce_unlocks(newly: Array) -> void:
+	for identity_id in newly:
+		message = "解鎖新身分：%s！" % Identity.TITLES[identity_id]
 
 func _build_top_bar() -> void:
 	top_bar_label = _label(_top_bar_text(),
@@ -290,6 +380,8 @@ func _build_town_ui() -> void:
 				var r := Flow.facility_tap(str(f["id"]))
 				if r["action"] == "open_arena":
 					enter_arena()
+				elif str(r["action"]).begins_with("open_"):
+					enter_facility(str(r["action"]).trim_prefix("open_"))
 				else:
 					message = str(f["name"]) + "：" + str(r["hint"])
 					_rebuild_ui(), 28)
@@ -297,7 +389,7 @@ func _build_town_ui() -> void:
 			screen = "town"
 			_rebuild_ui())
 	_button("睡覺", Rect2(1120, 640, 136, 52), func():
-		state = Flow.sleep(state)
+		state = Flow.sleep(state, by_id, params, rng)
 		broker_day = -1  # new day, new broker roster
 		var weather_line := ""
 		if broker_session != null:
@@ -309,6 +401,17 @@ func _build_town_ui() -> void:
 		_init_particles()
 		message = "睡了一覺，第 %d 天，天氣 %s" % [int(state["day"]),
 			Flow.WEATHER_NAMES.get(str(state["weather"]), "")]
+		var ration: Dictionary = state.get("last_ration", {})
+		if not ration.is_empty():
+			message += "　口糧支出 %d" % int(ration.get("paid", 0))
+			if not (ration.get("unpaid_uids", []) as Array).is_empty():
+				message += "，%d隻拖欠口糧忠誠下降" % \
+					(ration["unpaid_uids"] as Array).size()
+			if not (ration.get("fled_uids", []) as Array).is_empty():
+				message += "，%d隻逃跑了！" % \
+					(ration["fled_uids"] as Array).size()
+		market_day = -1
+		banker_day = -1
 		if weather_line != "":
 			message += "\n" + weather_line
 		_rebuild_ui())
@@ -421,6 +524,14 @@ func _build_arena_ui() -> void:
 			Rect2(806, 590, 230, 56), func(): place_bet_and_start(1), 22)
 		_button("不下注・只搶寶箱", Rect2(1052, 590, 208, 56),
 			func(): place_bet_and_start(-1), 20)
+		if Identity.free_ticket_available(state):
+			var ticket_value := int(params.get("free_ticket_value", 50))
+			_button("免費券押左 %d" % ticket_value,
+				Rect2(560, 540, 230, 42), func():
+				_place_free_bet(0), 19)
+			_button("免費券押右 %d" % ticket_value,
+				Rect2(806, 540, 230, 42), func():
+				_place_free_bet(1), 19)
 		_button("換一場", Rect2(40, 650, 140, 48), func():
 			new_match()
 			_rebuild_ui())
@@ -529,8 +640,7 @@ func _buy_info(broker: Dictionary, kind: String) -> void:
 		betting.balance -= int(r["price"])
 		if phase == "bet":
 			state["gold"] = betting.balance
-			state["total_assets"] = betting.balance
-			SaveGame.save_to(SaveGame.DEFAULT_PATH, state)
+			_save()
 		info_reports.append("【%s・%s】%s" % [broker["name"],
 			InfoBroker.KIND_NAMES[kind], r["report_text"]])
 		message = "向%s買了%s情報，花了 %d 金幣" % [broker["name"],
@@ -647,6 +757,29 @@ func _refresh_ticket_row() -> void:
 			lbl.text = _ticket_label_text(t)
 	if top_bar_label != null:
 		top_bar_label.text = _top_bar_text()
+
+func _place_free_bet(side: int) -> void:
+	var used := Identity.use_free_ticket(state, params)
+	if not used["ok"]:
+		message = str(used["error"])
+		_rebuild_ui()
+		return
+	var o := float(odds["odds_a"]) if side == 0 else float(odds["odds_b"])
+	var r: Dictionary = betting.place_free_bet(side,
+		int(used["value"]), o)
+	if not r["ok"]:
+		message = "免費券下注失敗：" + str(r["error"])
+		_rebuild_ui()
+		return
+	_save()
+	betting.close_betting()
+	play_time = 0.0
+	chest_field = Chest.GrabField.new(params, streams)
+	chest_spawns = []
+	chest_spawn_idx = 0
+	_run_battle()
+	phase = "fight"
+	_rebuild_ui()
 
 func place_bet_and_start(side: int) -> void:
 	if side >= 0:
@@ -944,7 +1077,7 @@ func _exit_match() -> void:
 	var exited: Dictionary = betting.exit_match(_live_win_rate(),
 		int(opened["gold"]))
 	state["gold"] = betting.balance
-	state["total_assets"] = betting.balance
+	Identity.evaluate(state, by_id, params)
 	var inv: Array = state.get("inventory", [])
 	inv.append_array(opened["items"])
 	state["inventory"] = inv
@@ -968,7 +1101,7 @@ func _finish_match() -> void:
 	var winner := int(battle_result["winner"])
 	var settled: Dictionary = betting.settle_match(winner, int(opened["gold"]))
 	state["gold"] = betting.balance
-	state["total_assets"] = betting.balance
+	Identity.evaluate(state, by_id, params)
 	var inv: Array = state.get("inventory", [])
 	inv.append_array(opened["items"])
 	state["inventory"] = inv
@@ -982,6 +1115,618 @@ func _finish_match() -> void:
 		betting.balance]
 	settle_text += "\n" + card_match.summary_text() + _reveal_suffix()
 	_rebuild_ui()
+
+# ---------- Batch E facilities (recruit / barracks / banker) ----------
+func enter_facility(which: String) -> void:
+	screen = which
+	message = ""
+	if which == "recruit":
+		_refresh_market()
+	elif which == "banker":
+		_refresh_banker()
+	elif which == "barracks":
+		Army.reveal_all(state.get("army", []))
+		formation_draft = (state.get("formation", []) as Array).duplicate(true)
+	_rebuild_ui()
+
+func _refresh_market() -> void:
+	if market_day != int(state.get("day", 1)):
+		market_day = int(state.get("day", 1))
+		market = Recruit.market_for_day(monsters, state, params)
+
+func _refresh_banker() -> void:
+	if banker_day != int(state.get("day", 1)):
+		banker_day = int(state.get("day", 1))
+		banker_matches = Banker.openable_matches(monsters, state, params)
+		banker_idx = 0
+		_sync_banker_settings()
+
+func _sync_banker_settings() -> void:
+	if banker_matches.is_empty():
+		return
+	var entry: Dictionary = banker_matches[banker_idx]
+	banker_rake = float(entry["default_rake"])
+	banker_cap = Identity.banker_bet_cap(state, int(entry["tier"]),
+		by_id, params)
+
+func _build_facility_ui() -> void:
+	_build_top_bar()
+	var titles := {"recruit": "招募市場", "barracks": "軍營派軍區",
+		"banker": "莊家廳"}
+	_label(titles[screen], Vector2(24, 52), 30)
+	if message != "":
+		var msg := _label(message, Vector2(300, 56), 19,
+			Color(1, 0.85, 0.55))
+		msg.size = Vector2(950, 30)
+	_button("回城鎮", Rect2(24, 652, 150, 48), func():
+		screen = "town"
+		_rebuild_ui(), 22)
+	match screen:
+		"recruit": _build_recruit_ui()
+		"barracks": _build_barracks_ui()
+		"banker": _build_banker_ui()
+
+const FILTER_FAMILIES: Array = ["", "dragon", "deepsea", "goblin",
+	"undead", "vampire", "demon", "mech", "elf", "lava", "void", "slime"]
+const FILTER_ELEMENTS: Array = ["", "metal", "wood", "water",
+	"fire", "earth", "neutral"]
+const FILTER_ROLES: Array = ["", "melee", "ranged", "tank",
+	"assassin", "healer", "mage", "charger", "bomber", "brute",
+	"boss", "ghost", "elite", "sniper", "turret"]
+const FILTER_TIERS: Array = ["", "weak", "lesser", "strong", "boss"]
+
+func _filter_buttons(filters: Dictionary, y: float) -> void:
+	var specs := [
+		["family", FILTER_FAMILIES, "家族"],
+		["element", FILTER_ELEMENTS, "屬性"],
+		["role", FILTER_ROLES, "role"],
+		["tier", FILTER_TIERS, "tier"],
+	]
+	for i in specs.size():
+		var key: String = specs[i][0]
+		var options: Array = specs[i][1]
+		var current := str(filters.get(key, ""))
+		var shown := current
+		if key == "family" and current != "":
+			shown = Flow.FAMILY_NAMES.get(current, current)
+		elif key == "element" and current != "":
+			shown = Flow.ELEMENT_NAMES.get(current, current)
+		elif key == "tier" and current != "":
+			shown = Army.TIER_NAMES.get(current, current)
+		_button("%s：%s" % [specs[i][2],
+			shown if shown != "" else "全部"],
+			Rect2(24 + i * 210, y, 200, 40), func():
+			var idx := options.find(str(filters.get(key, "")))
+			filters[key] = options[(idx + 1) % options.size()]
+			army_page = 0
+			_rebuild_ui(), 18)
+
+func _species_matches(entry: Dictionary, filters: Dictionary) -> bool:
+	for key in ["family", "element", "role", "tier"]:
+		var want := str(filters.get(key, ""))
+		if want != "" and str(entry.get(key, "")) != want:
+			return false
+	return true
+
+# --- Recruit market UI ---
+func _build_recruit_ui() -> void:
+	_refresh_market()
+	# Boss banner on top (red dot only for boss appearance).
+	var boss: Dictionary = market.get("boss", {})
+	if boss.is_empty():
+		_label("【Boss橫幅】今日無Boss刷新（下次約第%d天）" % \
+			int(market.get("next_boss_day", 0)),
+			Vector2(24, 96), 20, Color(0.65, 0.68, 0.75))
+	else:
+		_label("【Boss出現！】%s %s %d星 全公開 價格 %d %s" % [
+			boss["name"], Flow.FAMILY_NAMES.get(str(boss["family"]), ""),
+			int(boss["stars"]), int(boss["price"]),
+			"（已拒絕招募）" if boss["refused"] else ""],
+			Vector2(24, 96), 22, Color(1, 0.55, 0.45))
+		if not boss["refused"]:
+			_button("談Boss殺價（上限10%）", Rect2(880, 90, 180, 44),
+				func(): _start_negotiation("boss", boss), 18)
+			_button("原價招募Boss", Rect2(1070, 90, 180, 44), func():
+				_buy_offer_now(boss, 0), 18)
+	_button("普通怪（盲盒）", Rect2(24, 140, 200, 44), func():
+		recruit_tab = "normal"
+		_rebuild_ui(), 20)
+	_button("菁英（逐隻談）", Rect2(236, 140, 200, 44), func():
+		recruit_tab = "elite"
+		_rebuild_ui(), 20)
+	_filter_buttons(recruit_filter, 192)
+	if recruit_tab == "normal":
+		var rows: Array = []
+		for entry in market["normal"]:
+			if _species_matches(entry, recruit_filter):
+				rows.append(entry)
+		for i in mini(rows.size(), 8):
+			var entry: Dictionary = rows[i]
+			var mid := str(entry["monster_id"])
+			var y := 244 + i * 48
+			var in_cart := int(cart.get(mid, {}).get("qty", 0))
+			_label("%s（%s/%s/%s）盲盒 單價%d 上限%d 購物車%d" % [
+				entry["name"],
+				Flow.FAMILY_NAMES.get(str(entry["family"]), ""),
+				Flow.ELEMENT_NAMES.get(str(entry["element"]), ""),
+				Army.TIER_NAMES.get(str(entry["tier"]), ""),
+				int(entry["unit_price"]), int(entry["stock_cap"]),
+				in_cart], Vector2(24, y + 8), 19)
+			for delta in [-10, -1, 1, 10]:
+				var d: int = delta
+				_button("%+d" % d,
+					Rect2(760 + ([-10, -1, 1, 10].find(d)) * 76, y, 68, 42),
+					func():
+					Recruit.cart_add(cart, market, mid, d)
+					_rebuild_ui(), 18)
+		_label("購物車 %d 隻 總價 %d 金幣（整車殺價上限30%%，失敗沒折扣）" % [
+			Recruit.cart_count(cart), Recruit.cart_total(cart)],
+			Vector2(24, 632), 20, Color(1, 0.92, 0.6))
+		_button("整車殺價", Rect2(700, 624, 170, 48), func():
+			if cart.is_empty():
+				message = "購物車是空的"
+				_rebuild_ui()
+			else:
+				_start_negotiation("cart", {}), 20)
+		_button("原價結帳", Rect2(882, 624, 170, 48), func():
+			_checkout_now(0), 20)
+		_button("清空", Rect2(1064, 624, 110, 48), func():
+			cart.clear()
+			_rebuild_ui(), 20)
+	else:
+		var rows2: Array = []
+		for entry in market["elite"]:
+			if _species_matches(entry, recruit_filter):
+				rows2.append(entry)
+		for i in mini(rows2.size(), 6):
+			var entry: Dictionary = rows2[i]
+			var y := 244 + i * 62
+			_label("%s（%s/%s）菁英 %d星 半公開 價格%d %s" % [
+				entry["name"],
+				Flow.FAMILY_NAMES.get(str(entry["family"]), ""),
+				Flow.ELEMENT_NAMES.get(str(entry["element"]), ""),
+				int(entry["stars"]), int(entry["price"]),
+				"（已拒絕招募）" if entry["refused"] else ""],
+				Vector2(24, y + 10), 20)
+			if not entry["refused"]:
+				_button("逐隻殺價（上限20%）", Rect2(760, y, 210, 48),
+					func(): _start_negotiation("elite", entry), 18)
+				_button("原價招募", Rect2(982, y, 150, 48), func():
+					_buy_offer_now(entry, 0), 18)
+
+func _checkout_now(discount_points: int) -> void:
+	var r := Recruit.checkout_cart(state, cart, discount_points,
+		by_id, params, rng)
+	if r["ok"]:
+		message = "招募完成：%d隻進軍營揭曉，付 %d 金幣" % [
+			(r["added_uids"] as Array).size(), int(r["total_paid"])]
+		_announce_unlocks(Identity.evaluate(state, by_id, params))
+		_save()
+		market_day = -1
+		_refresh_market()
+	else:
+		message = "結帳失敗：" + str(r["error"])
+	_rebuild_ui()
+
+func _buy_offer_now(offer: Dictionary, discount_points: int) -> void:
+	var r := Recruit.buy_offer(state, offer, discount_points,
+		by_id, params, rng)
+	if r["ok"]:
+		message = "招募 %s 成功，付 %d 金幣" % [offer["name"],
+			int(r["total_paid"])]
+		_announce_unlocks(Identity.evaluate(state, by_id, params))
+		_save()
+	else:
+		message = "招募失敗：" + str(r["error"])
+	_rebuild_ui()
+
+# --- Negotiation panel (face layers + lines, no anger % shown) ---
+func _start_negotiation(kind: String, offer: Dictionary) -> void:
+	var category := "normal" if kind == "cart" else kind
+	var base := Recruit.cart_total(cart) if kind == "cart" \
+		else int(offer.get("price", 0))
+	neg = Negotiation.new(category, base, params, rng)
+	neg_context = {"kind": kind, "offer": offer, "base": base}
+	neg_result = {}
+	show_negotiation = true
+	_rebuild_ui()
+
+func _build_negotiation_panel() -> void:
+	var offer: Dictionary = neg_context.get("offer", {})
+	var target := "整車 %d 隻" % Recruit.cart_count(cart) \
+		if neg_context.get("kind") == "cart" \
+		else str(offer.get("name", ""))
+	_label("殺價談判：%s　原價 %d　折扣上限 %d%%" % [target,
+		int(neg_context.get("base", 0)), neg.cap_points],
+		Vector2(240, 130), 24, Color(1, 0.92, 0.6))
+	var stage := int(neg_result.get("expression_stage", 1))
+	var face: Dictionary = neg_result.get("face",
+		Negotiation.FACES[1])
+	var face_text := "眉 %s\n眼 %s%s\n嘴 %s%s\n（%s・%s）" % [
+		face["brows"], face["eyes"], " 💧" if face["sweat"] else "",
+		face["mouth"], " 💢" if face["vein"] else "",
+		neg_result.get("expression_name", "平常臉"), face["action"]]
+	_label(face_text, Vector2(280, 190), 30)
+	var line := str(neg_result.get("line", "想減多少？你開口吧。"))
+	var line_label := _label("「%s」" % line, Vector2(560, 200), 24,
+		Color(0.85, 0.95, 1))
+	line_label.size = Vector2(520, 80)
+	line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label("對方目前讓步：減 %d 點（成交價 %d）　已出價 %d 次" % [
+		neg.counter_points,
+		Negotiation.final_price(int(neg_context["base"]),
+			neg.counter_points), neg.offers],
+		Vector2(560, 290), 20)
+	if neg.finished:
+		var outcome := Negotiation.failure_outcome(neg.category)
+		if neg.failed:
+			_label(str(outcome["text"]), Vector2(560, 330), 20,
+				Color(1, 0.6, 0.5))
+			if bool(outcome["can_buy"]):
+				_button("照原價結帳", Rect2(560, 380, 200, 52), func():
+					show_negotiation = false
+					_checkout_now(0), 20)
+		_button("關閉", Rect2(780, 380, 160, 52), func():
+			show_negotiation = false
+			_rebuild_ui(), 20)
+		return
+	_label("想減點數（自由輸入）：", Vector2(560, 340), 20)
+	neg_input = LineEdit.new()
+	neg_input.position = Vector2(760, 334)
+	neg_input.size = Vector2(120, 44)
+	neg_input.text = "25"
+	neg_input.add_theme_font_size_override("font_size", 22)
+	ui_layer.add_child(neg_input)
+	_button("出價", Rect2(892, 334, 120, 48), func():
+		var ask := int(neg_input.text) if neg_input != null else 0
+		neg_result = neg.offer(ask)
+		if str(neg_result["status"]) == "accepted":
+			_finish_negotiation(int(neg_result["discount_points"]))
+		elif str(neg_result["status"]) == "angry":
+			_negotiation_failed()
+		_rebuild_ui(), 20)
+	_button("接受對方讓步（減%d）" % neg.counter_points,
+		Rect2(560, 400, 260, 52), func():
+		neg_result = neg.accept_counter()
+		_finish_negotiation(int(neg_result["discount_points"])), 20)
+	_button("放棄談判", Rect2(832, 400, 160, 52), func():
+		neg.walk_away()
+		show_negotiation = false
+		message = "放棄談判"
+		_rebuild_ui(), 20)
+	_label("提示：減20點內直接接受；21–49點對方還價；開口減50點以上直接不談。讀表情與還價幅度判斷。",
+		Vector2(240, 500), 17, Color(0.75, 0.8, 0.9))
+
+func _finish_negotiation(discount_points: int) -> void:
+	show_negotiation = false
+	message = "談判成交：減 %d 點！" % discount_points
+	if neg_context.get("kind") == "cart":
+		_checkout_now(discount_points)
+	else:
+		_buy_offer_now(neg_context["offer"], discount_points)
+
+func _negotiation_failed() -> void:
+	var kind := str(neg_context.get("kind", ""))
+	if kind in ["elite", "boss"]:
+		Recruit.mark_refused(state,
+			str(neg_context["offer"].get("offer_id", "")))
+		_save()
+		market_day = -1
+		_refresh_market()
+	message = "對方生氣翻桌！"
+
+# --- Barracks / deployment UI ---
+func _build_barracks_ui() -> void:
+	if not Identity.is_unlocked(state, "army"):
+		_label("尚未解鎖組軍身分。%s\n先下注、搶寶箱累積總資產。" % \
+			Identity.unlock_hint(state, by_id, params),
+			Vector2(24, 140), 24, Color(1, 0.8, 0.5))
+		return
+	_filter_buttons(army_filter, 96)
+	var army: Array = state.get("army", [])
+	var trash_mode := str(army_filter.get("trash", "hide"))
+	_button("垃圾桶頁籤：%s" % ("顯示中" if trash_mode == "only"
+		else "隱藏"), Rect2(880, 96, 220, 40), func():
+		army_filter["trash"] = "hide" if trash_mode == "only" else "only"
+		army_page = 0
+		_rebuild_ui(), 18)
+	var filtered := Army.filter_individuals(army, by_id, army_filter)
+	filtered = Army.sort_individuals(filtered, by_id, params, "stars")
+	_label("軍隊 %d 隻（篩選後 %d）　每日口糧約 %d 金幣　已選 %d" % [
+		army.size(), filtered.size(),
+		Progression.daily_ration_total(army, by_id, params),
+		selected_uids.size()], Vector2(24, 142), 19)
+	var page_size := 8
+	var pages := maxi(1, int(ceil(float(filtered.size())
+		/ float(page_size))))
+	army_page = clampi(army_page, 0, pages - 1)
+	for i in page_size:
+		var idx := army_page * page_size + i
+		if idx >= filtered.size():
+			break
+		var ind: Dictionary = filtered[idx]
+		var uid := int(ind["uid"])
+		var m: Dictionary = by_id[str(ind["monster_id"])]
+		var y := 176 + i * 46
+		var mark := "☑" if selected_uids.has(uid) else "☐"
+		_button("%s %s %d星 忠誠%d%s%s" % [mark, m["name"],
+			int(ind["stars"]), int(ind["loyalty"]),
+			" 極品" if ind.get("premium", false) else "",
+			" 🔒" if ind.get("locked", false) else ""],
+			Rect2(24, y, 340, 42), func():
+			selected_uid = uid
+			if selected_uids.has(uid):
+				selected_uids.erase(uid)
+			else:
+				selected_uids[uid] = true
+			_rebuild_ui(), 18)
+	if pages > 1:
+		_button("上一頁", Rect2(24, 548, 100, 40), func():
+			army_page = maxi(0, army_page - 1)
+			_rebuild_ui(), 18)
+		_button("下一頁 %d/%d" % [army_page + 1, pages],
+			Rect2(132, 548, 140, 40), func():
+			army_page = mini(pages - 1, army_page + 1)
+			_rebuild_ui(), 18)
+	# Bulk operations on the selection (locked auto-skipped).
+	var bulk_y := 596
+	_button("批量賣回", Rect2(24, bulk_y, 130, 44), func():
+		var preview := Army.sell_preview(state,
+			selected_uids.keys(), by_id, params)
+		sell_confirm_uids = preview["sellable_uids"]
+		message = "預估回收 %d 金幣（%d隻，鎖定跳過%d隻）按確認賣回" % [
+			int(preview["total"]), sell_confirm_uids.size(),
+			(preview["skipped_locked"] as Array).size()]
+		_rebuild_ui(), 18)
+	_button("確認賣回", Rect2(162, bulk_y, 130, 44), func():
+		if sell_confirm_uids.is_empty():
+			message = "先選怪物並按批量賣回看預估"
+		else:
+			var r := Army.sell(state, sell_confirm_uids, by_id, params)
+			message = "賣回 %d 隻，得 %d 金幣" % [
+				(r["sold_uids"] as Array).size(),
+				int(r["gold_gained"])]
+			selected_uids.clear()
+			sell_confirm_uids = []
+			formation_draft = (state.get("formation", []) as Array).duplicate(true)
+			_save()
+		_rebuild_ui(), 18)
+	_button("批量餵口糧", Rect2(300, bulk_y, 150, 44), func():
+		var r := Army.bulk_feed_ration(state, selected_uids.keys(),
+			by_id, params)
+		message = "餵了 %d 隻，花 %d 金幣，忠誠上升" % [
+			(r["fed_uids"] as Array).size(), int(r["spent"])]
+		_save()
+		_rebuild_ui(), 18)
+	_button("丟垃圾桶/取出", Rect2(458, bulk_y, 170, 44), func():
+		var n := Army.set_trash(state.get("army", []),
+			selected_uids.keys(), trash_mode != "only")
+		message = "已處理 %d 隻（鎖定跳過）" % n
+		_save()
+		_rebuild_ui(), 18)
+	# Detail panel
+	var detail_ind := Army.find_individual(army, selected_uid)
+	if not detail_ind.is_empty():
+		var d := Army.detail(detail_ind,
+			by_id[str(detail_ind["monster_id"])], params)
+		_label("%s %d星\nHP%.0f 攻%.0f 防%.0f 速%.0f\n技能 %s CD%.0f\n忠誠%d 體力%d 品質%.2f%s\n賣回%d 口糧%.1f/天%s" % [
+			d["name"], int(d["stars"]), float(d["hp"]),
+			float(d["atk"]), float(d["def"]), float(d["speed"]),
+			d["skill_name"], float(d["skill_cd"]),
+			int(d["loyalty"]), int(d["stamina"]),
+			float(d["quality"]),
+			" 極品" if d["premium"] else "",
+			int(d["sellback"]), float(d["ration_per_day"]),
+			"\n忠誠過低拒戰！" if d["refuses"] else ""],
+			Vector2(660, 176), 19)
+		_button("極品鎖定切換", Rect2(660, 330, 180, 44), func():
+			var r := Army.toggle_lock(state.get("army", []), selected_uid)
+			message = "已鎖定（批量操作跳過）" if r.get("locked", false) \
+				else "已解鎖"
+			_save()
+			_rebuild_ui(), 18)
+		_button("編入陣型（選格子）", Rect2(660, 382, 220, 44), func():
+			message = "點右側4x4格子，把%s整隊編入" % \
+				by_id[str(detail_ind["monster_id"])]["name"]
+			_rebuild_ui(), 18)
+	# Formation grid 4x4 with live synergy
+	_label("派軍區 4x4（最多10隊）", Vector2(930, 142), 20)
+	var cell_owner := {}
+	for ei in formation_draft.size():
+		var entry: Dictionary = formation_draft[ei]
+		var cell: Array = entry["cell"]
+		cell_owner[Vector2i(int(cell[0]), int(cell[1]))] = ei
+		var em: Dictionary = by_id.get(str(entry["monster_id"]), {})
+		if not em.is_empty() and str(em["tier"]) == "boss":
+			cell_owner[Vector2i(int(cell[0]) + 1, int(cell[1]))] = ei
+	for gy in 4:
+		for gx in 4:
+			var cell := Vector2i(gx, gy)
+			var text := "＋"
+			if cell_owner.has(cell):
+				var entry2: Dictionary = formation_draft[
+					int(cell_owner[cell])]
+				var em2: Dictionary = by_id[str(entry2["monster_id"])]
+				text = "%s\n×%d" % [em2["name"],
+					(entry2["uids"] as Array).size()]
+			_button(text, Rect2(930 + gx * 82, 176 + gy * 82, 78, 78),
+				func(): _formation_cell_tap(cell), 15)
+	var preview := Army.synergy_preview(formation_draft, by_id)
+	var validation := Army.validate_formation(state,
+		formation_draft, by_id, params)
+	_label("總成本 %.0f　%s\n%s" % [
+		Army.formation_cost(formation_draft, by_id),
+		preview["bonus_text"],
+		"陣型可出戰" if validation["ok"]
+			else "；".join(validation["errors"])],
+		Vector2(660, 440), 18, Color(0.85, 0.95, 0.85))
+	_button("保存陣型", Rect2(660, 520, 150, 48), func():
+		var r := Army.save_formation(state, formation_draft,
+			by_id, params)
+		message = "陣型已保存，總成本 %.0f" % float(r.get("cost", 0)) \
+			if r["ok"] else "保存失敗：" + "；".join(r["errors"])
+		if r["ok"]:
+			_save()
+		_rebuild_ui(), 19)
+	_button("出戰（對系統隊）", Rect2(822, 520, 200, 48), func():
+		_deploy_battle(), 19)
+	_button("清空陣型", Rect2(1034, 520, 150, 48), func():
+		formation_draft = []
+		_rebuild_ui(), 19)
+
+func _formation_cell_tap(cell: Vector2i) -> void:
+	for ei in formation_draft.size():
+		var entry: Dictionary = formation_draft[ei]
+		var ec: Array = entry["cell"]
+		var em: Dictionary = by_id.get(str(entry["monster_id"]), {})
+		var cells := [Vector2i(int(ec[0]), int(ec[1]))]
+		if not em.is_empty() and str(em["tier"]) == "boss":
+			cells.append(Vector2i(int(ec[0]) + 1, int(ec[1])))
+		if cells.has(cell):
+			formation_draft.remove_at(ei)
+			message = "已移除該隊"
+			_rebuild_ui()
+			return
+	var ind := Army.find_individual(state.get("army", []), selected_uid)
+	if ind.is_empty():
+		message = "先在左側選一隻怪物，再點格子編入整隊"
+		_rebuild_ui()
+		return
+	if formation_draft.size() >= 10:
+		message = "最多10隊"
+		_rebuild_ui()
+		return
+	var mid := str(ind["monster_id"])
+	for entry in formation_draft:
+		if str(entry["monster_id"]) == mid:
+			message = "該種類已在陣型中"
+			_rebuild_ui()
+			return
+	var m: Dictionary = by_id[mid]
+	var uids := Army.pick_squad_uids(state, mid, params)
+	uids = uids.slice(0, mini(int(Army.SQUAD_COUNT[str(m["tier"])]),
+		uids.size()))
+	if uids.is_empty():
+		message = "沒有可出戰個體（忠誠過低拒戰）"
+		_rebuild_ui()
+		return
+	formation_draft.append({"monster_id": mid,
+		"cell": [cell.x, cell.y], "uids": uids})
+	_rebuild_ui()
+
+func _deploy_battle() -> void:
+	var saved := Army.save_formation(state, formation_draft,
+		by_id, params)
+	if not saved["ok"]:
+		message = "不能出戰：" + "；".join(saved["errors"])
+		_rebuild_ui()
+		return
+	var team := Army.formation_to_team(state, by_id, params)
+	var streams2 = RngStreams.new(rng.randi_range(1, 999999999))
+	var enemy := TeamGen.generate_match(monsters, params, streams2, 2)
+	var result := Battle.run_battle(team, enemy["team_b"], {
+		"seed": rng.randi_range(1, 999999999),
+		"weather": str(state.get("weather", "sunny")),
+		"period": str(state.get("period", "morning")),
+		"goblin_blade": _blade_monster(),
+		"small_slime": _monster_by_id("small_slime")})
+	var won := int(result["winner"]) == 0
+	var summaries := Army.apply_battle_result(state, won, params, rng)
+	var starred := 0
+	for summary in summaries:
+		if summary["starred_up"]:
+			starred += 1
+	message = "出戰%s！（%.0f秒）%d隻累積經驗，%d隻升星，忠誠%s" % [
+		"勝利" if won else "敗北", float(result["duration"]),
+		summaries.size(), starred, "上升" if won else "下降"]
+	_save()
+	_rebuild_ui()
+
+# --- Banker hall UI ---
+func _build_banker_ui() -> void:
+	if not Identity.is_unlocked(state, "banker"):
+		_label("尚未解鎖莊家身分。%s\n解鎖後保留資格，資產跌回也能開盤（單注上限隨資產縮小）。" % \
+			Identity.unlock_hint(state, by_id, params),
+			Vector2(24, 140), 24, Color(1, 0.8, 0.5))
+		return
+	_refresh_banker()
+	_label("可開盤場次（自己開盤不能下注、不能搶寶箱）",
+		Vector2(24, 96), 20)
+	for i in banker_matches.size():
+		var entry: Dictionary = banker_matches[i]
+		var idx := i
+		_button("%s階級%d %s 左%.2f/右%.2f" % [
+			"▶" if i == banker_idx else "", int(entry["tier"]),
+			Flow.WEATHER_NAMES.get(str(entry["weather"]), ""),
+			float(entry["suggested_odds_a"]),
+			float(entry["suggested_odds_b"])],
+			Rect2(24, 132 + i * 62, 380, 54), func():
+			banker_idx = idx
+			_sync_banker_settings()
+			_rebuild_ui(), 19)
+	var entry2: Dictionary = banker_matches[banker_idx]
+	var preview := Banker.risk_preview(state, entry2, banker_rake,
+		banker_cap, by_id, params)
+	var hint := _label(Banker.BLIND_SPOT_HINT, Vector2(440, 132), 18,
+		Color(1, 0.85, 0.55))
+	hint.size = Vector2(800, 56)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label("建議賠率 左%.2f/右%.2f　微調後 左%.2f/右%.2f\n抽水 %.0f%%　單注上限 %d（資產上限 %d）\n風險預覽：NPC %d人 預估下注總額 %d 預估抽水收入 %d\n最壞賠付 %d 最壞虧損 %d 持有金幣 %d %s" % [
+		float(entry2["suggested_odds_a"]),
+		float(entry2["suggested_odds_b"]),
+		float(preview["odds_a"]), float(preview["odds_b"]),
+		banker_rake * 100.0, banker_cap, int(preview["cap_limit"]),
+		int(preview["npc_count"]), int(preview["expected_stakes"]),
+		int(preview["expected_rake_income"]),
+		int(preview["worst_payout"]), int(preview["worst_loss"]),
+		int(preview["gold"]),
+		"（風險可承受）" if preview["affordable"]
+			else "（最壞賠付超過金幣，不能開盤）"],
+		Vector2(440, 200), 20)
+	_button("抽水-1%", Rect2(440, 330, 130, 48), func():
+		banker_rake = clampf(banker_rake - 0.01, 0.0, 0.20)
+		_rebuild_ui(), 19)
+	_button("抽水+1%", Rect2(582, 330, 130, 48), func():
+		banker_rake = clampf(banker_rake + 0.01, 0.0, 0.20)
+		_rebuild_ui(), 19)
+	_button("單注上限-10", Rect2(724, 330, 160, 48), func():
+		banker_cap = maxi(10, banker_cap - 10)
+		_rebuild_ui(), 19)
+	_button("單注上限+10", Rect2(896, 330, 160, 48), func():
+		banker_cap = mini(int(preview["cap_limit"]), banker_cap + 10)
+		_rebuild_ui(), 19)
+	_button("確認開盤（NPC下注→比賽→結算）", Rect2(440, 396, 420, 56),
+		func():
+		var r := Banker.open_and_run(state, entry2, banker_rake,
+			banker_cap, by_id, params, rng, {
+				"goblin_blade": _blade_monster(),
+				"small_slime": _monster_by_id("small_slime")})
+		if r["ok"]:
+			banker_result_text = "開盤結算：%s獲勝，NPC下注 %d，賠付 %d，莊家盈虧 %+d" % [
+				"和局" if int(r["winner"]) == -1 else
+					("左隊" if int(r["winner"]) == 0 else "右隊"),
+				int(r["stakes"]), int(r["payout"]), int(r["profit"])]
+			_save()
+		else:
+			banker_result_text = "開盤失敗：" + str(r["error"])
+		_rebuild_ui(), 20)
+	if banker_result_text != "":
+		_label(banker_result_text, Vector2(440, 466), 20,
+			Color(0.85, 0.95, 0.85))
+	var totals := Banker.history_totals(state)
+	_label("歷史盈虧：開盤 %d 場 總下注 %d 總賠付 %d 淨盈虧 %+d" % [
+		int(totals["matches"]), int(totals["stakes"]),
+		int(totals["payout"]), int(totals["profit"])],
+		Vector2(24, 420), 20, Color(1, 0.92, 0.6))
+	var history: Array = state.get("banker_history", [])
+	var lines: Array = []
+	for i in range(maxi(0, history.size() - 5), history.size()):
+		var record: Dictionary = history[i]
+		lines.append("第%d天 階級%d 下注%d 賠付%d 盈虧%+d" % [
+			int(record["day"]), int(record["tier"]),
+			int(record["stakes"]), int(record["payout"]),
+			int(record["profit"])])
+	_label("\n".join(lines), Vector2(24, 452), 18)
 
 # ---------- Drawing ----------
 func _draw() -> void:
@@ -1037,6 +1782,11 @@ func _draw() -> void:
 				draw_string(font3, Vector2(290, 188 + li * 34),
 					lines[li], HORIZONTAL_ALIGNMENT_CENTER, 700, 25,
 					Color(1, 0.92, 0.6))
+	if show_negotiation:
+		draw_rect(Rect2(220, 110, 840, 440),
+			Color(0.08, 0.1, 0.16, 0.97))
+		draw_rect(Rect2(220, 110, 840, 440), Color(0.85, 0.7, 0.35),
+			false, 2)
 	if message != "" and screen == "arena":
 		draw_string(get_theme_default_font(), Vector2(40, 545), message,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 0.85, 0.55))
