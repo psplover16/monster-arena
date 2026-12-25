@@ -28,6 +28,8 @@ const Fishing = preload("res://scripts/fishing.gd")
 const Mining = preload("res://scripts/mining.gd")
 const Shop = preload("res://scripts/shop.gd")
 const BankTemple = preload("res://scripts/bank_temple.gd")
+const Ambience = preload("res://scripts/ambience.gd")
+const WorkScene = preload("res://scripts/work_scene.gd")
 
 const FAMILY_COLORS := {"dragon": Color(0.95, 0.45, 0.25),
 	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4),
@@ -134,6 +136,13 @@ var temple_tab := "all"
 
 var ui_layer: Control
 var art_cache: Dictionary = {}
+# Batch I ambience + work-scene animation state (presentation only)
+var anim_clock := 0.0
+var fishing_anim: Dictionary = {"phase": "idle", "t0": 0.0,
+	"rare": false, "fish_id": "", "fish_name": ""}
+var mining_anim: Dictionary = {"phase": "idle", "t0": 0.0,
+	"hits": 0, "hits_needed": 3, "mineral_id": "", "quality": "",
+	"from_quality": "", "cracked": false}
 
 func _art(art_name: String) -> Texture2D:
 	if not art_cache.has(art_name):
@@ -245,6 +254,17 @@ func _ready() -> void:
 		elif a.begins_with("--autoshot-zone="):
 			var zparts := a.trim_prefix("--autoshot-zone=").split(":")
 			_autoshot_zone(zparts[1], zparts[0])
+		elif a.begins_with("--autoshot-ambience="):
+			var ap := a.trim_prefix("--autoshot-ambience=").split(":")
+			_autoshot_ambience(ap[0], ap[1], ap[2],
+				ap[3] if ap.size() > 3 else "town")
+		elif a.begins_with("--autoshot-fishing-anim="):
+			var fp := a.trim_prefix(
+				"--autoshot-fishing-anim=").split(":")
+			_autoshot_fishing_anim(fp[0], fp[1])
+		elif a.begins_with("--autoshot-mine-anim="):
+			var mp := a.trim_prefix("--autoshot-mine-anim=").split(":")
+			_autoshot_mine_anim(mp[0], mp[1])
 		elif a.begins_with("--autoshot="):
 			_autoshot(a.trim_prefix("--autoshot="))
 
@@ -390,6 +410,82 @@ func _autoshot_zone(path: String, zone: String) -> void:
 	print("AUTOSHOT saved ", path)
 	get_tree().quit()
 
+func _autoshot_ambience(path: String, period: String,
+		weather: String, which: String) -> void:
+	# Batch I verification: period x weather pairing on a scene.
+	tutorial = Flow.tutorial_skip()
+	state["gold"] = 50000
+	state["period"] = period
+	state["weather"] = weather
+	if which == "arena":
+		screen = "arena"
+		new_match()
+		current_weather = weather
+		match_data["weather"] = weather
+	else:
+		screen = which
+	anim_clock = 4.02  # +0.7s capture lands in lightning flash
+	_rebuild_ui()
+	await get_tree().create_timer(0.7).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
+func _autoshot_fishing_anim(path: String, phase: String) -> void:
+	tutorial = Flow.tutorial_skip()
+	state["gold"] = 50000
+	state["period"] = "dusk"
+	state["weather"] = "sunny"
+	screen = "fishing"
+	var rare := phase in ["bite", "caught"]
+	fishing_anim = {"phase": phase, "t0": anim_clock,
+		"rare": rare, "fish_id": "dragon_fish" if rare else "carp",
+		"fish_name": "龍魚" if rare else "鯉魚"}
+	if phase == "cast":
+		fishing_anim["t0"] = anim_clock - 0.42
+	elif phase == "bite":
+		fishing_anim["t0"] = anim_clock - 1.35
+		fishing_pending = {"ok": true, "fish_id": "dragon_fish",
+			"rare": true, "fish_name": "龍魚",
+			"zone_center": 0.5, "zone_width": 0.18}
+	elif phase in ["caught", "escaped"]:
+		fishing_anim["t0"] = anim_clock - 0.75
+	_rebuild_ui()
+	await get_tree().create_timer(0.25).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
+func _autoshot_mine_anim(path: String, phase: String) -> void:
+	tutorial = Flow.tutorial_skip()
+	state["gold"] = 50000
+	state["period"] = "night"
+	state["weather"] = "fog"
+	screen = "mine"
+	if phase == "hit":
+		mining_anim = {"phase": "hit", "t0": anim_clock - 0.20,
+			"hits": 2, "hits_needed": 3, "mineral_id": "amethyst",
+			"quality": "high", "from_quality": "high",
+			"cracked": false}
+		state["mining"]["session"] = {"slab_tier": "premium",
+			"mineral_id": "amethyst", "quality": "high",
+			"hits_done": 2, "hits_needed": 3, "cracked": false}
+	elif phase == "cracked":
+		mining_anim = {"phase": "cracked", "t0": anim_clock - 0.8,
+			"hits": 2, "hits_needed": 3, "mineral_id": "ruby",
+			"quality": "mid", "from_quality": "high",
+			"cracked": true}
+	else:
+		mining_anim = {"phase": "reveal", "t0": anim_clock - 0.8,
+			"hits": 3, "hits_needed": 3, "mineral_id": "diamond",
+			"quality": "special", "from_quality": "special",
+			"cracked": false}
+	_rebuild_ui()
+	await get_tree().create_timer(0.25).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
 func _init_particles() -> void:
 	particles.clear()
 	for i in 90:
@@ -398,13 +494,17 @@ func _init_particles() -> void:
 			"s": rng.randf_range(1.5, 4.0)})
 
 func _process(delta: float) -> void:
+	anim_clock += delta
 	var kind := Flow.particle_kind(str(state.get("weather", "sunny")))
 	for p in particles:
 		var pos: Vector2 = p["pos"]
 		match kind:
-			"rain", "lightning": pos += Vector2(-30, 320) * delta
-			"leaves": pos += Vector2(90, 26) * delta
-			"fog": pos += Vector2(14, 0) * delta
+			"rain": pos += Vector2(-55, 430) * delta
+			"lightning": pos += Vector2(-95, 560) * delta
+			"leaves": pos += Vector2(165, 34) * delta \
+				+ Vector2(0, sin(anim_clock * 3.0 + pos.x * 0.02) * 36.0 * delta)
+			"fog": pos += Vector2(22, sin(anim_clock * 0.4
+				+ pos.y * 0.01) * 3.0) * delta
 			_: pos += Vector2(6, -10) * delta
 		if pos.y > 730: pos.y = -10
 		if pos.x > 1290: pos.x = -10
@@ -2245,6 +2345,10 @@ func _build_fishing_ui() -> void:
 			if r["ok"]:
 				fishing_pending = r
 				tug_pos = 0.5
+				fishing_anim = {"phase": "cast", "t0": anim_clock,
+					"rare": bool(r["rare"]),
+					"fish_id": str(r["fish_id"]),
+					"fish_name": str(r["fish_name"])}
 				message = "有魚咬鉤！拔河判定：把標記移到判定區內再拉竿（越稀有區越小）"
 			else:
 				message = "拋竿失敗：" + str(r["error"])
@@ -2271,6 +2375,11 @@ func _build_fishing_ui() -> void:
 				"（稀有，可拆素材）" if bool(r["rare"]) else ""] \
 				if bool(r.get("caught", false)) \
 				else "%s跑掉了…" % str(r.get("fish_name", "魚"))
+			fishing_anim = {"phase": "caught" if bool(
+					r.get("caught", false)) else "escaped",
+				"t0": anim_clock, "rare": bool(r.get("rare", false)),
+				"fish_id": str(r.get("fish_id", "")),
+				"fish_name": str(r.get("fish_name", ""))}
 			fishing_pending = {}
 			_save()
 			_rebuild_ui(), 22)
@@ -2289,13 +2398,13 @@ func _build_fishing_ui() -> void:
 		message = "賣魚 +%d 金幣" % int(r["gold_gained"])
 		_save()
 		_rebuild_ui(), 19)
-	var dx := 288.0
+	var dx := 24.0
 	for fish_id in Fishing.RARE_FISH:
 		if int(counts.get(fish_id, 0)) <= 0:
 			continue
 		var fid: String = fish_id
 		_button("拆%s素材" % str(Fishing.RARE_FISH[fid]["name"]),
-			Rect2(dx, 440, 220, 48), func():
+			Rect2(dx, 500, 220, 48), func():
 			var r := Fishing.dismantle(state, fid)
 			message = "拆出稀有魚素材" if r["ok"] \
 				else "拆解失敗：" + str(r["error"])
@@ -2351,6 +2460,15 @@ func _build_mine_ui() -> void:
 				Rect2(sx, 246, 220, 50), func():
 				var r := Mining.start_slab(state, tier2,
 					ActionPoints.period(state), params, rng)
+				if r["ok"]:
+					var sess: Dictionary = state["mining"]["session"]
+					mining_anim = {"phase": "idle",
+						"t0": anim_clock, "hits": 0,
+						"hits_needed": int(sess["hits_needed"]),
+						"mineral_id": str(sess["mineral_id"]),
+						"quality": str(sess["quality"]),
+						"from_quality": str(sess["quality"]),
+						"cracked": false}
 				message = str(r.get("hint", "")) if r["ok"] \
 					else "開石板失敗：" + str(r["error"])
 				_save()
@@ -2362,7 +2480,25 @@ func _build_mine_ui() -> void:
 			int(session["hits_done"]), int(session["hits_needed"])],
 			Vector2(24, 246), 20, Color(1, 0.92, 0.6))
 		_button("敲一下！", Rect2(24, 286, 200, 54), func():
+			var before: Dictionary = state["mining"].get(
+				"session", {})
 			var r := Mining.hit_slab(state, params, rng)
+			if r["ok"]:
+				var done := bool(r.get("done", false))
+				mining_anim = {"phase": ("cracked" if bool(
+						r.get("cracked", false)) else "reveal")
+					if done else "hit",
+					"t0": anim_clock,
+					"hits": int(r.get("hits_done",
+						int(before.get("hits_done", 0)) + 1)),
+					"hits_needed": int(r.get("hits_needed",
+						int(before.get("hits_needed", 3)))),
+					"mineral_id": str(r.get("mineral_id",
+						before.get("mineral_id", ""))),
+					"quality": str(r.get("quality",
+						before.get("quality", ""))),
+					"from_quality": str(before.get("quality", "")),
+					"cracked": bool(r.get("cracked", false))}
 			if bool(r.get("done", false)):
 				message = "%s開出%s！" % [
 					"敲壞降階，" if bool(r["cracked"]) else "",
@@ -2375,6 +2511,10 @@ func _build_mine_ui() -> void:
 		_button("放棄（未開部分作廢）", Rect2(236, 286, 260, 54),
 			func():
 			Mining.abandon_session(state)
+			mining_anim = {"phase": "idle", "t0": anim_clock,
+				"hits": 0, "hits_needed": 3, "mineral_id": "",
+				"quality": "", "from_quality": "",
+				"cracked": false}
 			message = "離開礦場，未開完的石板作廢"
 			_save()
 			_rebuild_ui(), 18)
@@ -2742,46 +2882,29 @@ func _build_temple_ui() -> void:
 
 # ---------- Drawing ----------
 func _draw() -> void:
-	var night := str(state.get("period", "morning")) in ["dusk", "night", "midnight"]
+	# Batch I: background day/night + weather pairing, all scenes.
+	var period := str(state.get("period", "morning"))
+	var weather := str(state.get("weather", "sunny"))
+	if screen == "arena" and current_weather != "":
+		weather = current_weather
+	var tint := Ambience.combined_tint(period, weather)
 	var bg := _art(_bg_name())
 	if bg != null:
-		draw_texture_rect(bg, Rect2(0, 0, 1280, 720), false)
+		draw_texture_rect(bg, Rect2(0, 0, 1280, 720), false, tint)
 	else:
 		draw_rect(Rect2(0, 0, 1280, 720),
-			Color(0.07, 0.09, 0.16) if night else Color(0.1, 0.14, 0.2))
+			Color(0.07, 0.09, 0.16) if Ambience.is_dark_period(period)
+			else Color(0.1, 0.14, 0.2))
+	_draw_ambience_overlay(period, weather)
 	# Readability veil + top status panel with gold trim.
 	draw_rect(Rect2(0, 0, 1280, 720),
-		Color(0.04, 0.03, 0.1, 0.34 if night else 0.22))
+		Ambience.veil_color(period, weather))
 	draw_rect(Rect2(0, 0, 1280, 50), Color(0.08, 0.06, 0.16, 0.88))
 	draw_line(Vector2(0, 50), Vector2(1280, 50), Color(0.9, 0.72, 0.38), 2)
-	# Weather particles above background.
-	var kind := Flow.particle_kind(str(state.get("weather", "sunny")))
-	var pcolor := Color(0.7, 0.85, 1, 0.7)
-	if kind == "leaves": pcolor = Color(0.6, 0.9, 0.5, 0.8)
-	elif kind == "dust": pcolor = Color(1, 0.95, 0.7, 0.55)
-	elif kind == "fog": pcolor = Color(0.85, 0.88, 0.92, 0.35)
-	elif kind == "lightning": pcolor = Color(0.85, 0.9, 1, 0.9)
-	for p in particles:
-		var ppos: Vector2 = p["pos"]
-		var psz := float(p["s"])
-		match kind:
-			"rain", "lightning":
-				draw_line(ppos, ppos + Vector2(-7, 22),
-					Color(0.65, 0.82, 1, 0.75), 2)
-			"leaves":
-				draw_circle(ppos, psz + 2.0, Color(0.55, 0.88, 0.45, 0.85))
-				draw_line(ppos + Vector2(-5, 3), ppos + Vector2(5, -3),
-					Color(0.35, 0.65, 0.3, 0.9), 2)
-			"fog":
-				draw_circle(ppos, psz * 7.0, Color(0.88, 0.9, 0.94, 0.10))
-			_:
-				draw_circle(ppos, psz, pcolor)
-				draw_line(ppos + Vector2(-psz * 2.4, 0),
-					ppos + Vector2(psz * 2.4, 0),
-					Color(1, 0.92, 0.65, 0.5), 1)
-				draw_line(ppos + Vector2(0, -psz * 2.4),
-					ppos + Vector2(0, psz * 2.4),
-					Color(1, 0.92, 0.65, 0.5), 1)
+	if screen == "fishing":
+		_draw_fishing_stage()
+	elif screen == "mine":
+		_draw_mine_stage()
 	if screen == "arena":
 		_draw_arena()
 		if show_brokers and phase != "settle":
@@ -2830,6 +2953,458 @@ func _draw() -> void:
 	if message != "" and screen == "arena":
 		draw_string(get_theme_default_font(), Vector2(40, 545), message,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 0.85, 0.55))
+
+# ---------- Batch I ambience overlay ----------
+func _draw_ambience_overlay(period: String, weather: String) -> void:
+	var kind := Ambience.overlay_kind(weather)
+	# Stars + moon at night under clear skies.
+	var star_a := Ambience.star_alpha(period, weather)
+	if star_a > 0.0:
+		for i in 70:
+			var sx := float((i * 173) % 1280)
+			var sy := float((i * 97) % 300)
+			var tw := 0.5 + 0.5 * sin(anim_clock * 2.0 + float(i) * 1.7)
+			draw_circle(Vector2(sx, sy), 1.6,
+				Color(1, 1, 0.92, star_a * tw))
+		var moon := Vector2(1130, 105)
+		if period in ["night", "midnight"]:
+			draw_circle(moon, 30, Color(0.95, 0.96, 0.88, 0.92))
+			draw_circle(moon + Vector2(13, -7), 26,
+				Color(0.10, 0.12, 0.28, 0.55))
+	# Sunny god rays from top-right + warm wash.
+	var ray_a := Ambience.sun_ray_alpha(period, weather)
+	if ray_a > 0.0:
+		var origin := Vector2(1180, -40)
+		for i in 5:
+			var spread := -0.55 + float(i) * 0.24 \
+				+ sin(anim_clock * 0.3 + float(i)) * 0.02
+			var tip := origin + Vector2(sin(spread), cos(spread)) * 980.0
+			var side := Vector2(cos(spread), -sin(spread)) * 46.0
+			draw_colored_polygon(PackedVector2Array(
+				[origin, tip + side, tip - side]),
+				Color(1.0, 0.90, 0.55, ray_a * 0.55))
+	# Dusk warm horizon glow / dawn cool-warm glow.
+	if period in ["dusk", "dawn"]:
+		var glow := Color(1.0, 0.55, 0.25, 0.16) if period == "dusk" \
+			else Color(1.0, 0.72, 0.42, 0.12)
+		for i in 6:
+			draw_rect(Rect2(0, 720 - (i + 1) * 46, 1280, 46),
+				Color(glow, glow.a * (1.0 - float(i) / 6.0)))
+	# Weather particles (rain curtain / leaves / fog / dust).
+	var pkind := Flow.particle_kind(weather)
+	var intensity := Ambience.rain_intensity(weather)
+	for p in particles:
+		var ppos: Vector2 = p["pos"]
+		var psz := float(p["s"])
+		match pkind:
+			"rain", "lightning":
+				var len_mul := 1.0 + intensity * 0.45
+				draw_line(ppos, ppos + Vector2(-9, 30) * len_mul,
+					Color(0.70, 0.85, 1, 0.55 + intensity * 0.18), 2)
+			"leaves":
+				draw_circle(ppos, psz + 2.5,
+					Color(0.55, 0.88, 0.45, 0.85))
+				draw_line(ppos + Vector2(-6, 3), ppos + Vector2(6, -3),
+					Color(0.35, 0.65, 0.3, 0.9), 2)
+			"fog":
+				draw_circle(ppos, psz * 13.0,
+					Color(0.88, 0.90, 0.94, 0.045))
+			_:
+				draw_circle(ppos, psz, Color(1, 0.95, 0.7, 0.55))
+				draw_line(ppos + Vector2(-psz * 2.4, 0),
+					ppos + Vector2(psz * 2.4, 0),
+					Color(1, 0.92, 0.65, 0.5), 1)
+				draw_line(ppos + Vector2(0, -psz * 2.4),
+					ppos + Vector2(0, psz * 2.4),
+					Color(1, 0.92, 0.65, 0.5), 1)
+	if kind == "rain_curtain" or kind == "storm":
+		# Second denser rain layer + ground splash ticks.
+		for i in 110:
+			var rx := fmod(float(i * 137) - anim_clock * 260.0, 1340.0)
+			var ry := fmod(float(i * 211) + anim_clock * 720.0, 740.0)
+			draw_line(Vector2(rx, ry), Vector2(rx - 8, ry + 34),
+				Color(0.75, 0.88, 1, 0.34), 1)
+		for i in 26:
+			var gx := float((i * 197) % 1280)
+			var gy := 640.0 + float((i * 53) % 66)
+			var ph := fmod(anim_clock * 2.2 + float(i) * 0.37, 1.0)
+			draw_arc(Vector2(gx, gy), 3.0 + ph * 9.0, PI, TAU, 10,
+				Color(0.8, 0.9, 1, (1.0 - ph) * 0.5), 1)
+	if kind == "fog_banks":
+		var fa := Ambience.fog_alpha(weather, period)
+		for i in 7:
+			var fy := 150.0 + float(i) * 82.0
+			var fx := fmod(anim_clock * (14.0 + float(i) * 4.0)
+				+ float(i) * 340.0, 1700.0) - 420.0
+			for j in 4:
+				draw_circle(Vector2(fx + float(j) * 120.0, fy
+					+ sin(anim_clock * 0.5 + float(i + j)) * 8.0),
+					120.0, Color(0.90, 0.92, 0.95, fa * 0.11))
+	if kind == "wind_streaks":
+		for i in 22:
+			var wy := 90.0 + float((i * 89) % 560)
+			var wx := fmod(float(i * 263) + anim_clock * 620.0, 1500.0) \
+				- 160.0
+			var wlen := 70.0 + float((i * 41) % 90)
+			draw_line(Vector2(wx, wy),
+				Vector2(wx + wlen, wy - 8.0),
+				Color(0.85, 0.98, 0.92, 0.30), 2)
+	if kind == "storm":
+		var flash := Ambience.lightning_flash(anim_clock, weather)
+		if flash > 0.0:
+			draw_rect(Rect2(0, 0, 1280, 720),
+				Color(0.85, 0.90, 1.0, flash))
+			# Lightning bolt silhouette during the flash.
+			var bx := 940.0 + sin(floor(anim_clock / 4.7) * 7.0) * 160.0
+			var bolt := PackedVector2Array([
+				Vector2(bx, 0), Vector2(bx - 34, 150),
+				Vector2(bx + 8, 150), Vector2(bx - 52, 330),
+				Vector2(bx + 38, 168), Vector2(bx - 4, 168),
+				Vector2(bx + 30, 0)])
+			draw_colored_polygon(bolt, Color(1, 1, 0.92, 0.9))
+
+# ---------- Batch I fishing stage ----------
+func _ellipse(center: Vector2, radii: Vector2, color: Color,
+		filled: bool = true, width: float = 2.0) -> void:
+	var pts := PackedVector2Array()
+	for i in 33:
+		var ang := TAU * float(i) / 32.0
+		pts.append(center + Vector2(cos(ang) * radii.x,
+			sin(ang) * radii.y))
+	if filled:
+		draw_colored_polygon(pts, color)
+	else:
+		draw_polyline(pts, color, width)
+
+func _draw_fish_shape(center: Vector2, size_px: float, color: Color,
+		flip: bool, tilt: float) -> void:
+	draw_set_transform(center, tilt, Vector2(-1 if flip else 1, 1))
+	var body := PackedVector2Array()
+	for i in 25:
+		var ang := TAU * float(i) / 24.0
+		body.append(Vector2(cos(ang) * size_px,
+			sin(ang) * size_px * 0.42))
+	draw_colored_polygon(body, color)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-size_px * 0.85, 0),
+		Vector2(-size_px * 1.45, -size_px * 0.55),
+		Vector2(-size_px * 1.45, size_px * 0.55)]),
+		Color(color, 0.85))
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-size_px * 0.1, -size_px * 0.35),
+		Vector2(size_px * 0.25, -size_px * 0.85),
+		Vector2(size_px * 0.45, -size_px * 0.3)]),
+		Color(color, 0.75))
+	draw_circle(Vector2(size_px * 0.62, -size_px * 0.12),
+		size_px * 0.11, Color.WHITE)
+	draw_circle(Vector2(size_px * 0.65, -size_px * 0.12),
+		size_px * 0.06, Color(0.05, 0.05, 0.1))
+	draw_arc(Vector2(size_px * 0.35, 0), size_px * 0.34,
+		-1.1, 1.1, 12, Color(0, 0, 0, 0.35), 2)
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+func _stage_panel(stage: Rect2, title: String) -> void:
+	draw_rect(stage, Color(0.05, 0.08, 0.16, 0.62))
+	draw_rect(stage, Color(0.9, 0.72, 0.38), false, 2)
+	draw_rect(stage.grow(-5), Color(1, 0.9, 0.6, 0.30), false, 1)
+	draw_string(get_theme_default_font(),
+		stage.position + Vector2(16, 28), title,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1, 0.92, 0.6))
+
+func _draw_fishing_stage() -> void:
+	var stage := WorkScene.FISH_STAGE
+	_stage_panel(stage, "釣魚場景")
+	var elapsed := anim_clock - float(fishing_anim.get("t0", 0.0))
+	var phase := str(fishing_anim.get("phase", "idle"))
+	if phase == "cast" and elapsed > WorkScene.CAST_DURATION:
+		phase = "bite" if not fishing_pending.is_empty() else "wait"
+		elapsed -= WorkScene.CAST_DURATION
+	var rare := bool(fishing_anim.get("rare", false))
+	var wy := WorkScene.water_y(stage)
+	# Water body with moving wave lines.
+	draw_rect(Rect2(stage.position.x + 6, wy,
+		stage.size.x - 12, stage.end.y - wy - 6),
+		Color(0.10, 0.34, 0.55, 0.78))
+	for row in 5:
+		var y := wy + 14.0 + float(row) * 20.0
+		for i in 9:
+			var x := stage.position.x + 26.0 + float(i) * 46.0 \
+				+ sin(anim_clock * 1.6 + float(row + i)) * 7.0
+			draw_arc(Vector2(x, y), 13, PI * 1.08, PI * 1.92, 10,
+				Color(0.75, 0.92, 1, 0.40), 2)
+	# Dock planks + angler silhouette.
+	var base := WorkScene.rod_base(stage)
+	for i in 5:
+		draw_rect(Rect2(stage.position.x + 8, wy - 12.0
+			+ float(i) * 13.0, 118, 10), Color(0.42, 0.29, 0.16, 0.95))
+	draw_circle(base + Vector2(-6, -58), 15, Color(0.16, 0.14, 0.24))
+	draw_line(base + Vector2(-6, -44), base + Vector2(-2, 2),
+		Color(0.16, 0.14, 0.24), 13)
+	draw_line(base + Vector2(-4, -34), base + Vector2(26, -16),
+		Color(0.16, 0.14, 0.24), 8)
+	draw_line(base + Vector2(-28, -66), base + Vector2(16, -66),
+		Color(0.85, 0.68, 0.30), 5)  # straw hat brim
+	draw_arc(base + Vector2(-6, -66), 13, PI, TAU, 12,
+		Color(0.85, 0.68, 0.30), 6)
+	# Rod + line + bobber.
+	var tip := WorkScene.rod_tip(stage, phase, elapsed)
+	draw_line(base + Vector2(20, -12), tip, Color(0.55, 0.38, 0.20), 4)
+	var bobber := WorkScene.bobber_pos(stage, phase, elapsed)
+	if phase == "caught":
+		var fish_pos := WorkScene.fish_jump_pos(stage, elapsed, rare)
+		draw_line(tip, fish_pos, Color(0.95, 0.95, 0.9, 0.85), 1.5)
+	elif phase != "idle":
+		var sag := tip.lerp(bobber, 0.5) + Vector2(0,
+			26.0 if phase in ["wait", "bite"] else 4.0)
+		draw_polyline(PackedVector2Array([tip, sag, bobber]),
+			Color(0.95, 0.95, 0.9, 0.85), 1.5)
+	# Ripples around bobber.
+	if phase in ["wait", "bite", "cast"]:
+		for ring in 3:
+			var rr := WorkScene.ripple_radius(elapsed, ring)
+			var ra := WorkScene.ripple_alpha(elapsed, ring)
+			if phase == "bite":
+				rr *= 1.35
+				ra = minf(0.85, ra * 1.6)
+			_ellipse(Vector2(bobber.x, wy + 4), Vector2(rr, rr * 0.30),
+				Color(0.85, 0.95, 1, ra), false, 2)
+	if phase in ["cast", "wait", "bite"]:
+		# Bobber: red top, white bottom.
+		draw_circle(bobber, 8, Color(0.95, 0.25, 0.22))
+		draw_arc(bobber, 8, 0, PI, 12, Color.WHITE, 6)
+		draw_line(bobber, bobber + Vector2(0, -13),
+			Color(0.95, 0.85, 0.4), 3)
+	if phase == "cast" and elapsed > WorkScene.CAST_DURATION - 0.18:
+		for d in WorkScene.splash_drops(bobber, 0.12):
+			draw_circle(d["pos"], float(d["r"]),
+				Color(0.85, 0.95, 1, float(d["alpha"])))
+	if phase == "bite":
+		# Bite splash + exclamation.
+		for d in WorkScene.splash_drops(
+				Vector2(bobber.x, wy), fmod(elapsed, 0.7)):
+			draw_circle(d["pos"], float(d["r"]) + 1.0,
+				Color(0.85, 0.95, 1, float(d["alpha"]) * 0.9))
+		var font := get_theme_default_font()
+		draw_string_outline(font, bobber + Vector2(-8, -34), "！",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 34, 6, Color(0, 0, 0, 0.8))
+		draw_string(font, bobber + Vector2(-8, -34), "！",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 34,
+			Color(1, 0.85, 0.25) if rare else Color.WHITE)
+		# Fish shadow circling under the bobber.
+		var shadow_pos := Vector2(bobber.x
+			+ sin(elapsed * 2.6) * 44.0, wy + 34.0)
+		_draw_fish_shape(shadow_pos, 30.0,
+			Color(0.04, 0.10, 0.18, 0.55), sin(elapsed * 2.6) < 0, 0)
+	if phase == "caught":
+		var pos := WorkScene.fish_jump_pos(stage, elapsed, rare)
+		var col := WorkScene.fish_color(
+			str(fishing_anim.get("fish_id", "")), rare)
+		if rare:
+			draw_circle(pos, 58.0 + sin(anim_clock * 6.0) * 7.0,
+				Color(1.0, 0.82, 0.30, 0.20))
+			for sp in WorkScene.sparkles(pos, elapsed, 14, 72.0):
+				var p2: Vector2 = sp["pos"]
+				var a2 := float(sp["alpha"])
+				draw_line(p2 + Vector2(-6, 0), p2 + Vector2(6, 0),
+					Color(1, 0.88, 0.4, a2), 2)
+				draw_line(p2 + Vector2(0, -6), p2 + Vector2(0, 6),
+					Color(1, 0.88, 0.4, a2), 2)
+		_draw_fish_shape(pos, 44.0 if rare else 36.0, col, true,
+			sin(elapsed * 9.0) * 0.35)
+		for d in WorkScene.splash_drops(
+				Vector2(WorkScene.bobber_rest(stage).x, wy),
+				minf(elapsed, 0.7)):
+			draw_circle(d["pos"], float(d["r"]),
+				Color(0.85, 0.95, 1, float(d["alpha"])))
+		var font2 := get_theme_default_font()
+		var banner := ("★稀有魚 %s！" if rare else "釣到 %s！") \
+			% str(fishing_anim.get("fish_name", "魚"))
+		draw_rect(Rect2(stage.position.x + 58, stage.position.y + 40,
+			stage.size.x - 116, 44), Color(0.08, 0.08, 0.16, 0.88))
+		draw_rect(Rect2(stage.position.x + 58, stage.position.y + 40,
+			stage.size.x - 116, 44),
+			Color(1, 0.85, 0.4) if rare else Color(0.8, 0.8, 0.85),
+			false, 2)
+		draw_string(font2, Vector2(stage.position.x + 58,
+			stage.position.y + 70), banner,
+			HORIZONTAL_ALIGNMENT_CENTER, stage.size.x - 116, 24,
+			Color(1, 0.88, 0.45) if rare else Color.WHITE)
+	if phase == "escaped":
+		for d in WorkScene.splash_drops(
+				Vector2(WorkScene.bobber_rest(stage).x, wy),
+				minf(elapsed, 0.7), 18):
+			draw_circle(d["pos"], float(d["r"]) + 1.0,
+				Color(0.85, 0.95, 1, float(d["alpha"])))
+		var dive := WorkScene.bobber_rest(stage) \
+			+ Vector2(elapsed * 90.0, 30.0 + elapsed * 26.0)
+		_draw_fish_shape(dive, 32.0, Color(0.04, 0.10, 0.18, 0.6),
+			false, 0.3)
+		draw_string(get_theme_default_font(),
+			stage.position + Vector2(120, 70), "魚跑掉了…",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.85, 0.9, 1))
+	if phase == "idle":
+		draw_string(get_theme_default_font(),
+			stage.position + Vector2(96, 70), "按「拋竿」開始釣魚",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.85, 0.92, 1, 0.85))
+
+# ---------- Batch I mining stage ----------
+func _draw_gem(center: Vector2, size_px: float, color: Color) -> void:
+	var pts := PackedVector2Array([
+		center + Vector2(0, -size_px),
+		center + Vector2(size_px * 0.78, -size_px * 0.25),
+		center + Vector2(size_px * 0.45, size_px),
+		center + Vector2(-size_px * 0.45, size_px),
+		center + Vector2(-size_px * 0.78, -size_px * 0.25)])
+	draw_colored_polygon(pts, color)
+	draw_colored_polygon(PackedVector2Array([
+		center + Vector2(0, -size_px),
+		center + Vector2(size_px * 0.78, -size_px * 0.25),
+		center, center + Vector2(-size_px * 0.78, -size_px * 0.25)]),
+		Color(1, 1, 1, 0.38))
+	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3],
+		pts[4], pts[0]]), Color(1, 1, 1, 0.75), 2)
+	draw_line(center + Vector2(-size_px * 0.78, -size_px * 0.25),
+		center + Vector2(size_px * 0.78, -size_px * 0.25),
+		Color(1, 1, 1, 0.55), 1.5)
+	draw_circle(center + Vector2(-size_px * 0.3, -size_px * 0.55),
+		size_px * 0.12, Color(1, 1, 1, 0.9))
+
+func _draw_mine_stage() -> void:
+	var stage := WorkScene.MINE_STAGE
+	_stage_panel(stage, "礦場場景")
+	var elapsed := anim_clock - float(mining_anim.get("t0", 0.0))
+	var phase := str(mining_anim.get("phase", "idle"))
+	var session: Dictionary = state.get("mining", {}).get("session", {})
+	var hits := int(mining_anim.get("hits", 0))
+	var needed := int(mining_anim.get("hits_needed", 3))
+	if not session.is_empty() and phase == "idle":
+		hits = int(session.get("hits_done", 0))
+		needed = int(session.get("hits_needed", 3))
+	var center := WorkScene.slab_center(stage)
+	var rect := WorkScene.slab_rect(stage)
+	var mineral_id := str(mining_anim.get("mineral_id", ""))
+	var quality := str(mining_anim.get("quality", ""))
+	var mcolor := WorkScene.mineral_color(mineral_id)
+	# Ground + scattered rocks.
+	draw_rect(Rect2(stage.position.x + 6, rect.end.y + 16,
+		stage.size.x - 12, stage.end.y - rect.end.y - 22),
+		Color(0.16, 0.12, 0.20, 0.85))
+	for i in 9:
+		var rx := stage.position.x + 34.0 + float((i * 53) % 370)
+		draw_circle(Vector2(rx, rect.end.y + 34.0
+			+ float((i * 29) % 26)), 7.0 + float(i % 3) * 3.0,
+			Color(0.30, 0.28, 0.36, 0.9))
+	if phase in ["reveal", "cracked"]:
+		# Broken slab halves fallen apart.
+		for side in [-1.0, 1.0]:
+			var off := Vector2(side * (58.0
+				+ minf(elapsed, 0.5) * 36.0), 44.0)
+			draw_set_transform(center + off, side * 0.42, Vector2.ONE)
+			draw_rect(Rect2(-86, -62, 172, 124),
+				Color(0.36, 0.34, 0.42, 0.96))
+			draw_rect(Rect2(-86, -62, 172, 124),
+				Color(0.55, 0.52, 0.62), false, 2)
+			for li in 3:
+				draw_line(Vector2(-78, -34 + li * 34),
+					Vector2(78, -26 + li * 34),
+					Color(0.24, 0.22, 0.30, 0.8), 3)
+			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		# Mineral reveal pop with glow + sparkles.
+		var glow := WorkScene.quality_glow(quality)
+		var scale := WorkScene.reveal_scale(elapsed)
+		var gem_pos := center + Vector2(0, -46.0
+			+ sin(anim_clock * 2.6) * 5.0)
+		draw_circle(gem_pos, 62.0 * glow * scale,
+			Color(mcolor, 0.20))
+		draw_circle(gem_pos, 40.0 * glow * scale,
+			Color(mcolor, 0.22))
+		_draw_gem(gem_pos, 42.0 * scale, mcolor)
+		for sp in WorkScene.sparkles(gem_pos, elapsed,
+				14 if quality == "special" else 9, 78.0):
+			var p2: Vector2 = sp["pos"]
+			var a2 := float(sp["alpha"])
+			draw_line(p2 + Vector2(-6, 0), p2 + Vector2(6, 0),
+				Color(mcolor, a2), 2)
+			draw_line(p2 + Vector2(0, -6), p2 + Vector2(0, 6),
+				Color(mcolor, a2), 2)
+		var font := get_theme_default_font()
+		var mname := str(Mining.MINERALS.get(mineral_id, {})
+			.get("name", "礦物"))
+		var banner := "%s%s！" % [str(Mining.QUALITY_NAMES.get(
+			quality, "")), mname]
+		if phase == "cracked":
+			banner = WorkScene.downgrade_text(
+				str(mining_anim.get("from_quality", "")), quality,
+				Mining.QUALITY_NAMES) + "　" + banner
+		var bw := 360.0 if phase == "cracked" else 240.0
+		var bx := stage.position.x + (stage.size.x - bw) / 2.0
+		draw_rect(Rect2(bx, stage.position.y + 40, bw, 46),
+			Color(0.08, 0.08, 0.16, 0.90))
+		draw_rect(Rect2(bx, stage.position.y + 40, bw, 46),
+			Color(1, 0.55, 0.4) if phase == "cracked"
+			else Color(1, 0.85, 0.4), false, 2)
+		draw_string(font, Vector2(bx, stage.position.y + 71), banner,
+			HORIZONTAL_ALIGNMENT_CENTER, bw, 21 if phase == "cracked"
+			else 24, Color(1, 0.75, 0.6) if phase == "cracked"
+			else Color(1, 0.90, 0.55))
+	else:
+		# Intact slab with strata, mineral peek glow, cracks.
+		var shake := Vector2.ZERO
+		if phase == "hit" and elapsed > WorkScene.pick_impact_time() \
+				and elapsed < WorkScene.HIT_DURATION:
+			shake = Vector2(sin(elapsed * 90.0) * 3.0,
+				cos(elapsed * 80.0) * 2.0)
+		var srect := Rect2(rect.position + shake, rect.size)
+		draw_rect(srect, Color(0.38, 0.36, 0.44, 0.97))
+		for i in 4:
+			var ly := srect.position.y + 34.0 + float(i) * 40.0
+			draw_line(Vector2(srect.position.x + 8, ly),
+				Vector2(srect.end.x - 8, ly + sin(float(i) * 2.0) * 7.0),
+				Color(0.26, 0.24, 0.32, 0.8), 3)
+		draw_rect(srect, Color(0.62, 0.58, 0.70), false, 3)
+		var peek := WorkScene.mineral_peek(hits, needed)
+		if mineral_id != "" and peek > 0.0:
+			var glow2 := WorkScene.quality_glow(quality)
+			draw_circle(center + shake, 26.0 + peek * 44.0,
+				Color(mcolor, 0.16 + peek * 0.20 * glow2))
+			_draw_gem(center + shake, 13.0 + peek * 20.0,
+				Color(mcolor, 0.55 + peek * 0.45))
+		for pts in WorkScene.crack_segments(stage, hits):
+			var shifted := PackedVector2Array()
+			for pt in pts:
+				shifted.append(pt + shake)
+			draw_polyline(shifted, Color(0.08, 0.07, 0.12, 0.95), 3)
+			draw_polyline(shifted, Color(0.85, 0.82, 0.9, 0.35), 1)
+		# Pick swing animation / resting pick.
+		var pivot := center + Vector2(96, -132)
+		var ang := WorkScene.pick_angle(elapsed) if phase == "hit" \
+			else -0.5
+		# Angle 0.55 = strike down-left onto slab; -1.25 = wind up.
+		var head_dir := Vector2(sin(ang - 0.9), cos(ang - 0.9))
+		var handle_end := pivot + head_dir * 118.0
+		draw_line(pivot, handle_end, Color(0.55, 0.38, 0.20), 7)
+		var perp := Vector2(-head_dir.y, head_dir.x)
+		var head_pts := PackedVector2Array()
+		for hi in 9:
+			var u := -1.0 + float(hi) * 0.25
+			head_pts.append(handle_end + perp * u * 38.0
+				+ head_dir * (u * u * 20.0 - 4.0))
+		draw_polyline(head_pts, Color(0.78, 0.82, 0.90), 7)
+		draw_circle(pivot, 9, Color(0.16, 0.14, 0.24))
+		if phase == "hit" and elapsed >= WorkScene.pick_impact_time() \
+				and elapsed < WorkScene.HIT_DURATION:
+			# Impact burst: chips + flash at slab centre.
+			for d in WorkScene.splash_drops(center,
+					(elapsed - WorkScene.pick_impact_time()) * 2.4, 12):
+				draw_circle(d["pos"], float(d["r"]) + 1.0,
+					Color(0.85, 0.82, 0.9, float(d["alpha"])))
+			draw_circle(center, 30, Color(1, 0.95, 0.8, 0.35))
+		var font3 := get_theme_default_font()
+		var hint := "買石板後按「敲…石板」開始" if session.is_empty() \
+			else "已敲 %d/%d 下，裂紋擴大中…" % [hits, needed]
+		draw_string(font3, stage.position + Vector2(70, 70), hint,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.9, 0.92, 1, 0.9))
+
 
 func _draw_arena() -> void:
 	# Momentum bar (direction only).
