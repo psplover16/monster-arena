@@ -66,6 +66,7 @@ static func _make_unit(monster: Dictionary, side: int, squad_id: int,
 		"squad_id": squad_id,
 		"side": side,
 		"monster_id": str(monster["id"]),
+		"name": str(monster.get("name", monster["id"])),
 		"family": str(monster["family"]),
 		"element": str(monster["element"]),
 		"role": role,
@@ -113,6 +114,18 @@ static func _atk_bonus(unit: Dictionary, now: float) -> float:
 		bonus += float(unit.get("atk_buff", 0.0))
 	return bonus
 
+static func _snapshot(units: Array, now: float) -> Dictionary:
+	var us: Array = []
+	for u in units:
+		us.append({"id": int(u["id"]), "side": int(u["side"]),
+			"monster_id": str(u["monster_id"]), "name": str(u.get("name", "")),
+			"family": str(u["family"]), "element": str(u["element"]),
+			"tier": str(u["tier"]), "count": int(u["count"]),
+			"pos": u["pos"], "hp": float(u["hp"]),
+			"max_hp": float(u["max_hp"]), "alive": bool(u["alive"]),
+			"synergy_bonus": float(u.get("synergy_bonus", 0.0))})
+	return {"at": now, "units": us}
+
 ## team entries: [{monster, cell}] per side. opts: seed, weather.
 static func run_battle(team_a: Array, team_b: Array,
 		opts: Dictionary = {}) -> Dictionary:
@@ -144,11 +157,17 @@ static func run_battle(team_a: Array, team_b: Array,
 	_recompute_synergy(units, boards, 0.0)
 
 	var events: Array = []
+	var snapshots: Array = []
+	var record := bool(opts.get("record_snapshots", false))
+	var next_snapshot := 0.0
 	var pending: Array = []  # {resolve_at, caster_id, shape, target_id, center, dir}
 	var synergy_dirty_at := -1.0
 	var now := 0.0
 	var outcome := {"finished": false, "winner": -1, "reason": ""}
 	while now <= TIMEOUT:
+		if record and now >= next_snapshot:
+			snapshots.append(_snapshot(units, now))
+			next_snapshot = now + 0.5
 		outcome = check_outcome(units, now, TIMEOUT)
 		if outcome["finished"]:
 			break
@@ -201,6 +220,7 @@ static func run_battle(team_a: Array, team_b: Array,
 		"duration": minf(now, TIMEOUT),
 		"events": events,
 		"units": units,
+		"snapshots": snapshots,
 	}
 
 static func _synergy_dirty(events: Array) -> bool:

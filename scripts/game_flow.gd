@@ -1,0 +1,262 @@
+extends RefCounted
+## Presentation/flow logic for Task 10-13 (SDD §11-§14): arena layout
+## model, tutorial, town zones/facilities, top bar, sleep, end-to-end
+## match orchestration and balance simulation. UI (main.gd) renders
+## these models; all rules stay in the simulation scripts.
+const Betting = preload("res://scripts/betting.gd")
+const Battle = preload("res://scripts/battle.gd")
+const Chest = preload("res://scripts/chest.gd")
+const TeamGen = preload("res://scripts/team_gen.gd")
+const Weather = preload("res://scripts/weather.gd")
+const RngStreams = preload("res://scripts/rng_streams.gd")
+
+const VIEWPORT := Vector2i(1280, 720)
+const ARENA_RECT := Rect2(40, 84, 1120, 452)
+const TICKET_ROW_RECT := Rect2(40, 560, 1200, 140)
+const MOMENTUM_RECT := Rect2(440, 50, 400, 26)
+const CHEST_HIT_SIZE := Vector2i(64, 64)
+
+const WEATHER_NAMES := {"sunny": "大晴天", "rain": "雨天", "fog": "霧天",
+	"thunderstorm": "雷暴", "wind": "強風"}
+const PERIOD_NAMES := {"dawn": "清晨", "morning": "早上", "noon": "中午",
+	"afternoon": "下午", "dusk": "傍晚", "night": "夜晚", "midnight": "深夜"}
+const FAMILY_NAMES := {"dragon": "龍族", "deepsea": "深海", "goblin": "哥布林"}
+const ELEMENT_NAMES := {"fire": "火", "water": "水", "wood": "木",
+	"metal": "金", "earth": "土", "neutral": "一般"}
+
+# --- Task 10 arena UI model ---
+static func momentum_text(momentum: float) -> String:
+	# Direction/strength only, never a win-rate percentage (SDD §9.3).
+	if momentum > 8.0:
+		return "氣勢：左隊佔上風" + ("！" if momentum > 45.0 else "")
+	if momentum < -8.0:
+		return "氣勢：右隊佔上風" + ("！" if momentum < -45.0 else "")
+	return "氣勢：勢均力敵"
+
+static func element_chart_text() -> String:
+	# Demo counter triangle; full version returns to the five-element
+	# ring (fire counters metal) - user ruling 2026-12-25, see PROGRESS.
+	return "相剋：水剋火・火剋木（Demo）・木生火・水生木"
+
+static func ticket_row_model(tickets: Array, win_rate_a: float,
+		params: Dictionary) -> Array:
+	var out: Array = []
+	for t in tickets:
+		var wr := win_rate_a if int(t["side"]) == 0 else 1.0 - win_rate_a
+		out.append({
+			"id": int(t["id"]), "side": int(t["side"]),
+			"stake": int(t["stake"]), "odds": float(t["odds"]),
+			"cashout_amount": Betting.cashout_price(int(t["stake"]),
+				float(t["odds"]), wr, params),
+			"cashout_enabled": str(t.get("status", "active")) == "active",
+		})
+	return out
+
+static func ticket_row_scrollable(count: int) -> bool:
+	return count > 3
+
+const TUTORIAL_STEPS: Array = [
+	{"title": "教學一：下注與即時收手",
+		"line": "選邊下注，比賽中隨時可按收手拿回金額，不必等到最後。"},
+	{"title": "教學二：搶寶箱",
+		"line": "怪物倒下會掉寶箱，閃爍 5 秒內點它搶先收起來，賽後集中開箱。"},
+	{"title": "教學三：相剋與賠率盲點",
+		"line": "莊家只看總戰力，看不見屬性克制，你看得見就是你的優勢"},
+]
+
+static func tutorial_state(done: bool) -> Dictionary:
+	if done:
+		return {"step": 3, "done": true, "title": "", "line": ""}
+	var s: Dictionary = TUTORIAL_STEPS[0]
+	return {"step": 0, "done": false, "title": s["title"], "line": s["line"]}
+
+static func tutorial_advance(tut: Dictionary) -> Dictionary:
+	var step := int(tut.get("step", 0)) + 1
+	if step >= TUTORIAL_STEPS.size():
+		return {"step": step, "done": true, "title": "", "line": ""}
+	var s: Dictionary = TUTORIAL_STEPS[step]
+	return {"step": step, "done": false, "title": s["title"], "line": s["line"]}
+
+static func tutorial_skip() -> Dictionary:
+	return {"step": TUTORIAL_STEPS.size(), "done": true, "title": "", "line": ""}
+
+static func help_cashout_example(params: Dictionary) -> int:
+	return Betting.cashout_price(100, 1.9, 0.6, params)
+
+# --- Task 11 town model ---
+static func town_zones() -> Array:
+	return ["賭博區", "生活區", "打工區"]
+
+const FACILITIES := {
+	"賭博區": [
+		{"id": "arena", "name": "鬥獸場", "open": true},
+		{"id": "banker_hall", "name": "莊家廳", "open": false},
+	],
+	"生活區": [
+		{"id": "bank", "name": "銀行", "open": false},
+		{"id": "temple", "name": "神殿", "open": false},
+		{"id": "shop", "name": "商城", "open": false},
+		{"id": "barracks", "name": "軍營派軍區", "open": false},
+	],
+	"打工區": [
+		{"id": "farm", "name": "農場", "open": false},
+		{"id": "fishing", "name": "漁港", "open": false},
+		{"id": "mine", "name": "礦場", "open": false},
+		{"id": "recruit", "name": "招募市場", "open": false},
+	],
+}
+
+static func facilities_in(zone: String) -> Array:
+	return FACILITIES.get(zone, []).duplicate(true)
+
+static func facility_tap(facility_id: String) -> Dictionary:
+	if facility_id == "arena":
+		return {"action": "open_arena", "hint": ""}
+	return {"action": "locked", "hint": "未開放（完整版逐步開放）"}
+
+static func top_bar_model(state: Dictionary) -> Dictionary:
+	var gold := int(state.get("gold", 0))
+	return {
+		"gold": gold,
+		"total_assets": gold,
+		"action_points": 7,  # shown, not consumed in segment 1
+		"day": int(state.get("day", 1)),
+		"weather": str(state.get("weather", "sunny")),
+		"weather_name": WEATHER_NAMES.get(str(state.get("weather", "sunny")), ""),
+		"period_name": PERIOD_NAMES.get(str(state.get("period", "morning")), ""),
+		"title": "閒家" if gold >= 1000 else "乞丐",
+	}
+
+static func sleep(state: Dictionary) -> Dictionary:
+	var out := state.duplicate(true)
+	out["day"] = int(out.get("day", 1)) + 1
+	out["day_seed"] = int(out.get("day_seed", 1)) + 1
+	var streams = RngStreams.new(int(out["day_seed"]) * 7919 + int(out["day"]))
+	out["weather"] = Weather.roll(streams.rng("weather"))
+	out["period"] = "dawn"
+	out["action_points"] = 7
+	return out
+
+static func particle_kind(weather: String) -> String:
+	match weather:
+		"rain": return "rain"
+		"fog": return "fog"
+		"thunderstorm": return "lightning"
+		"wind": return "leaves"
+		_: return "dust"
+
+# --- Task 13 end-to-end match ---
+static func _goblin_blade(monsters: Array) -> Dictionary:
+	for m in monsters:
+		if str(m["id"]) == "goblin_blade":
+			return m
+	return {}
+
+## One full match: generate -> bet -> battle -> chest grab/open -> settle.
+## mode: normal / chest_only / hedge / demo_single. Player auto-grabs
+## chests 0.05s after spawn in this headless flow (UI does real clicks).
+static func run_match(state: Dictionary, monsters: Array,
+		params: Dictionary, seed_value: int, mode: String,
+		event_tier: int) -> Dictionary:
+	var streams = RngStreams.new(seed_value)
+	var match_data := TeamGen.generate_match(monsters, params, streams, event_tier)
+	var odds := Betting.match_odds(match_data["team_a"], match_data["team_b"],
+		str(match_data["weather"]), event_tier, params)
+	var demo := mode == "demo_single"
+	var betting = Betting.new(int(state["gold"]), event_tier, params, demo)
+	var placed := 0
+	if mode == "hedge":
+		if betting.place_bet(0, 50, float(odds["odds_a"]))["ok"]: placed += 1
+		if betting.place_bet(1, 50, float(odds["odds_b"]))["ok"]: placed += 1
+	elif mode != "chest_only":
+		if betting.place_bet(0, 50, float(odds["odds_a"]))["ok"]: placed += 1
+	betting.close_betting()
+	var battle := Battle.run_battle(match_data["team_a"], match_data["team_b"], {
+		"seed": seed_value, "weather": str(match_data["weather"]),
+		"goblin_blade": _goblin_blade(monsters)})
+	var field = Chest.GrabField.new(params, streams)
+	for ev in battle["events"]:
+		if str(ev.get("type", "")) != "death":
+			continue
+		var grade := Chest.roll_drop(str(ev["tier"]), params,
+			streams.rng("chest_drop"))
+		if grade == "":
+			continue
+		var cid := field.spawn(grade, float(ev["at"]))
+		field.player_grab(cid, float(ev["at"]) + 0.05)
+	var opened := Chest.open_all(field.collected, event_tier, params,
+		streams.rng("chest_content"))
+	var settled := betting.settle_match(int(battle["winner"]),
+		int(opened["gold"]))
+	var out_state := state.duplicate(true)
+	out_state["gold"] = betting.balance
+	out_state["total_assets"] = betting.balance
+	var inv: Array = out_state.get("inventory", [])
+	inv.append_array(opened["items"])
+	out_state["inventory"] = inv
+	var total_delta: int = betting.balance - int(state["gold"])
+	return {
+		"ok": bool(settled["ok"]), "state": out_state,
+		"tickets": placed, "winner": int(battle["winner"]),
+		"duration": float(battle["duration"]),
+		"chest_gold": int(opened["gold"]),
+		"chests": field.collected.size(),
+		"ticket_delta": total_delta - int(opened["gold"]),
+	}
+
+## Family-vs-family balance simulation (SDD §14.2): pure-family teams,
+## same composition both sides, weather none. Returns win rates and
+## average duration; red-flag judgement is the caller's/report's job.
+static func balance_sim(monsters: Array, _params: Dictionary,
+		per_pair: int, seed_base: int) -> Dictionary:
+	var pools := {}
+	for fam in ["dragon", "deepsea", "goblin"]:
+		pools[fam] = {"weak": [], "lesser": [], "strong": []}
+		for m in monsters:
+			if str(m["family"]) == fam and pools[fam].has(str(m["tier"])):
+				pools[fam][str(m["tier"])].append(m)
+	var pairings := [["dragon", "deepsea"], ["deepsea", "goblin"],
+		["goblin", "dragon"]]
+	var pairs := {}
+	var total_duration := 0.0
+	var total := 0
+	var blade := _goblin_blade(monsters)
+	for pi in pairings.size():
+		var fa: String = pairings[pi][0]
+		var fb: String = pairings[pi][1]
+		var wins_a := 0.0
+		for i in per_pair:
+			var seed_value := seed_base + pi * 100000 + i * 131
+			var streams = RngStreams.new(seed_value)
+			var gen: RandomNumberGenerator = streams.rng("team_gen")
+			var teams: Array = []
+			for fam in [fa, fb]:
+				var cells: Array = []
+				for x in 4:
+					for y in 4:
+						cells.append(Vector2i(x, y))
+				for j in range(cells.size() - 1, 0, -1):
+					var k := gen.randi_range(0, j)
+					var tmp = cells[j]
+					cells[j] = cells[k]
+					cells[k] = tmp
+				var team: Array = []
+				var comp := ["weak", "weak", "lesser", "lesser", "lesser", "strong"]
+				for ci in comp.size():
+					var pool: Array = pools[fam][comp[ci]]
+					team.append({"monster": pool[gen.randi_range(0, pool.size() - 1)],
+						"cell": cells[ci]})
+				teams.append(team)
+			var r := Battle.run_battle(teams[0], teams[1], {
+				"seed": seed_value, "weather": "none", "goblin_blade": blade})
+			if int(r["winner"]) == 0:
+				wins_a += 1.0
+			elif int(r["winner"]) == -1:
+				wins_a += 0.5
+			total_duration += float(r["duration"])
+			total += 1
+		pairs[fa + "_vs_" + fb] = {
+			"win_rate_a": wins_a / float(maxi(1, per_pair)),
+			"matches": per_pair}
+	return {"pairs": pairs, "matches": total,
+		"avg_duration": total_duration / float(maxi(1, total))}
