@@ -120,3 +120,9 @@
 - 整合：城鎮全部設施入口接通（兩層三區＋鬥獸場快捷，關門／行動點不足／催收／重要區提示顯示在按鈕上）；存檔全保存（farm/fishing/mining/shop/bank/temple/insurance/action_day，舊檔自動補欄位）；端到端整合測試新檔→下注→招募→組軍→農場釣魚礦場→商城→銀行→睡覺多天→收成→存檔往返。參數全進 `config/balance.cfg` [farm]/[fishing]/[mining]/[shop]/[bank_temple]/[action_points]。
 - TDD：新增 `tests/test_batch_f.gd` 262 項（土地價公式與總額、校準必虧驗證、合約重談分布 N=10000、作物肥料蟲害雨天果樹 5 收、釣竿誘餌夜釣拔河損壞拆素材、礦物合成特殊骰子敲壞降階、商城頁籤殺價拒絕復活上架率 N=4000 天、道具欄分類排序篩選、貸款利息催收清算順序破產、神殿復活費延遲費上限沙漏、保險保費理賠、行動點時段開關門、端到端多天與存檔遷移），`tests/run_all.gd` 全跑 2460 PASS／0 FAIL，exit code 0。截圖 `screenshots/batch_f_farm.png`、`batch_f_shop.png`、`batch_f_bank.png`。Web 匯出 `build/web/index.html` 驗證成功（build 不進 repo）。
 - **完整原型完成**：原型第一段 Task 0–13＋Batch A–F 全數 100%。
+
+### Batch G 全場景美術（2026-12-25）
+- 程式繪圖華麗奇幻資產 `scripts/generate_art.py` 可重生，`assets/art/` 共 48 張約 1.3MB：11 張 1280×720 背景（城鎮／鬥獸場／農場／漁港／礦場／商城／銀行／神殿／軍營／招募市場／莊家廳）、13 張設施與三區圖示、4 階寶箱圖示、14 張干預卡卡面（7 屬性＋6 特殊＋骰子）、6 位情報販子頭像（老陳眼鏡白鬍／蘭夫人禮帽／獨眼阿海眼罩／阿珍蝴蝶結／瘦猴子斗篷／金牙阿福）。
+- UI 接線 `scripts/main.gd`：每畫面依 screen 切換背景＋可讀性遮罩＋頂部金邊狀態列；全部按鈕深紫底金邊圓角陰影 hover/pressed 樣式、文字陰影；城鎮三區與設施按鈕帶圖示、設施標題帶圖示、寶箱按鈕改寶箱圖示、干預卡手牌帶卡面圖、情報販子面板帶頭像；天氣粒子分型（雨線／落葉／霧團／晴天光塵星芒）；鬥獸場沙地透出背景、金框佔位格。怪物 sprite 未動。
+- 截圖驗證 16 張：`screenshots/art_town.png`、`art_arena.png`、`art_brokers.png`、`art_cards.png`、三區 `art_zone_*.png`、九設施 `art_farm/fishing/mine/shop/bank/temple/barracks/recruit/banker.png`，逐張親自檢視（修正頭像/圖示尺寸溢出後重截）。
+- TDD：新增 `tests/test_batch_g_art.gd` 59 項（11 背景可載入且恰 1280×720、37 圖示/卡面/頭像可載入），`tests/run_all.gd` 全跑 2519 PASS／0 FAIL，exit code 0。

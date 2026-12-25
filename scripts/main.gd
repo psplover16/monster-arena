@@ -133,6 +133,54 @@ var inv_page := 0
 var temple_tab := "all"
 
 var ui_layer: Control
+var art_cache: Dictionary = {}
+
+func _art(art_name: String) -> Texture2D:
+	if not art_cache.has(art_name):
+		var path := "res://assets/art/" + art_name + ".png"
+		art_cache[art_name] = load(path) if ResourceLoader.exists(path) else null
+	return art_cache[art_name]
+
+func _bg_name() -> String:
+	match screen:
+		"arena": return "bg_arena"
+		"farm": return "bg_farm"
+		"fishing": return "bg_fishing"
+		"mine": return "bg_mine"
+		"shop": return "bg_shop"
+		"bank": return "bg_bank"
+		"temple": return "bg_temple"
+		"barracks": return "bg_barracks"
+		"recruit": return "bg_recruit"
+		"banker": return "bg_banker"
+		_: return "bg_town"
+
+func _icon_rect(art_name: String, rect: Rect2) -> TextureRect:
+	var tr := TextureRect.new()
+	tr.texture = _art(art_name)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.position = rect.position
+	tr.size = rect.size
+	tr.custom_minimum_size = rect.size
+	tr.clip_contents = true
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(tr)
+	return tr
+
+func _card_art_name(card_id: String) -> String:
+	var map := {"speed": "card_move_speed", "hit": "card_accuracy",
+		"special_cd_shorten": "card_special_cd",
+		"special_skill_delay": "card_special_delay",
+		"special_extra_chests": "card_special_chests",
+		"special_weather_mutation": "card_special_weather",
+		"dice_card": "card_dice"}
+	if map.has(card_id):
+		return map[card_id]
+	for suffix in ["_weak", "_mid", "_strong"]:
+		if card_id.ends_with(suffix):
+			return "card_" + card_id.trim_suffix(suffix)
+	return "card_" + card_id
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -191,6 +239,12 @@ func _ready() -> void:
 			_autoshot_batch_f(a.trim_prefix("--autoshot-shop="), "shop")
 		elif a.begins_with("--autoshot-bank="):
 			_autoshot_batch_f(a.trim_prefix("--autoshot-bank="), "bank")
+		elif a.begins_with("--autoshot-facility="):
+			var parts := a.trim_prefix("--autoshot-facility=").split(":")
+			_autoshot_facility(parts[1], parts[0])
+		elif a.begins_with("--autoshot-zone="):
+			var zparts := a.trim_prefix("--autoshot-zone=").split(":")
+			_autoshot_zone(zparts[1], zparts[0])
 		elif a.begins_with("--autoshot="):
 			_autoshot(a.trim_prefix("--autoshot="))
 
@@ -314,6 +368,28 @@ func _autoshot_batch_f(path: String, which: String) -> void:
 	print("AUTOSHOT saved ", path)
 	get_tree().quit()
 
+func _autoshot_facility(path: String, which: String) -> void:
+	state["gold"] = 50000
+	state["action_points"] = 7
+	state["period"] = "morning"
+	Identity.evaluate(state, by_id, params)
+	enter_facility(which)
+	_rebuild_ui()
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
+func _autoshot_zone(path: String, zone: String) -> void:
+	tutorial = Flow.tutorial_skip()
+	screen = "zone"
+	current_zone = zone
+	_rebuild_ui()
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
 func _init_particles() -> void:
 	particles.clear()
 	for i in 90:
@@ -357,17 +433,64 @@ func _label(text: String, pos: Vector2, size_px: int = 20,
 	l.position = pos
 	l.add_theme_font_size_override("font_size", size_px)
 	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("shadow_offset_x", 2)
+	l.add_theme_constant_override("shadow_offset_y", 2)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_layer.add_child(l)
 	return l
 
 func _button(text: String, rect: Rect2, callable: Callable,
-		size_px: int = 20) -> Button:
+		size_px: int = 20, icon_name: String = "") -> Button:
 	var b := Button.new()
 	b.text = text
 	b.position = rect.position
 	b.size = rect.size
 	b.add_theme_font_size_override("font_size", size_px)
+	b.add_theme_color_override("font_color", Color(1, 0.95, 0.85))
+	b.add_theme_color_override("font_hover_color", Color(1, 1, 1))
+	b.add_theme_color_override("font_pressed_color", Color(1, 0.9, 0.6))
+	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	b.add_theme_constant_override("shadow_offset_x", 2)
+	b.add_theme_constant_override("shadow_offset_y", 2)
+	for state_name in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.corner_radius_top_left = 12
+		sb.corner_radius_top_right = 12
+		sb.corner_radius_bottom_left = 12
+		sb.corner_radius_bottom_right = 12
+		sb.border_width_left = 2
+		sb.border_width_right = 2
+		sb.border_width_top = 2
+		sb.border_width_bottom = 2
+		sb.shadow_color = Color(0, 0, 0, 0.55)
+		sb.shadow_size = 5
+		sb.shadow_offset = Vector2(0, 3)
+		match state_name:
+			"hover":
+				sb.bg_color = Color(0.32, 0.24, 0.42, 0.94)
+				sb.border_color = Color(1, 0.85, 0.45)
+			"pressed":
+				sb.bg_color = Color(0.48, 0.32, 0.2, 0.97)
+				sb.border_color = Color(1, 0.92, 0.6)
+			"disabled":
+				sb.bg_color = Color(0.16, 0.16, 0.2, 0.8)
+				sb.border_color = Color(0.45, 0.45, 0.5)
+			"focus":
+				sb.bg_color = Color(0, 0, 0, 0)
+				sb.border_color = Color(1, 0.9, 0.55, 0.9)
+			_:
+				sb.bg_color = Color(0.15, 0.13, 0.26, 0.9)
+				sb.border_color = Color(0.85, 0.68, 0.36)
+		b.add_theme_stylebox_override(state_name, sb)
+	if icon_name != "":
+		var tex := _art(icon_name)
+		if tex != null:
+			b.icon = tex
+			b.expand_icon = true
+			b.add_theme_constant_override("icon_max_width",
+				int(minf(rect.size.y - 14.0, 72.0)))
+			b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	# Fire on press-down, not release: instant response (playtest fix).
 	b.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	b.pressed.connect(callable)
@@ -432,15 +555,17 @@ func _build_town_ui() -> void:
 		_label(message, Vector2(24, 104), 20, Color(1, 0.8, 0.5))
 	if screen == "town":
 		var zones := Flow.town_zones()
+		var zone_icons := ["icon_zone_gamble", "icon_zone_life",
+			"icon_zone_work"]
 		for i in zones.size():
 			var zone: String = zones[i]
 			_button(zone, Rect2(90 + i * 400, 240, 320, 180), func():
 				screen = "zone"
 				current_zone = zone
 				message = ""
-				_rebuild_ui(), 36)
+				_rebuild_ui(), 36, zone_icons[i])
 		_button("鬥獸場（快捷）", Rect2(490, 470, 300, 64),
-			func(): enter_arena(), 26)
+			func(): enter_arena(), 26, "icon_arena")
 	else:
 		_label(current_zone, Vector2(24, 150), 28)
 		var facs := Flow.facilities_in(current_zone)
@@ -457,6 +582,7 @@ func _build_town_ui() -> void:
 				var expiring := BankTemple.expiring_important(state)
 				if not expiring.is_empty():
 					label_text += "【重要區%d隻快消失】" % expiring.size()
+			var icon_map := {"banker_hall": "icon_banker"}
 			_button(label_text, Rect2(90 + (i % 2) * 560, 220 + (i / 2) * 120,
 				480, 90), func():
 				var r := Flow.facility_tap(str(f["id"]))
@@ -466,7 +592,8 @@ func _build_town_ui() -> void:
 					enter_facility(str(r["action"]).trim_prefix("open_"))
 				else:
 					message = str(f["name"]) + "：" + str(r["hint"])
-					_rebuild_ui(), 28)
+					_rebuild_ui(), 28,
+				str(icon_map.get(str(f["id"]), "icon_" + str(f["id"]))))
 		_button("回城鎮", Rect2(24, 640, 160, 52), func():
 			screen = "town"
 			_rebuild_ui())
@@ -707,8 +834,9 @@ func _build_broker_panel() -> void:
 	for i in brokers_today.size():
 		var broker: Dictionary = brokers_today[i]
 		var y := 152 + i * 62
+		_icon_rect(str(broker["id"]), Rect2(80, y - 4, 58, 58))
 		_label("%s\n%s" % [broker["name"], broker["look"]],
-			Vector2(84, y), 19, broker["color"])
+			Vector2(144, y), 19, broker["color"])
 		for k in InfoBroker.KINDS.size():
 			var kind: String = InfoBroker.KINDS[k]
 			var price := InfoBroker.price_for(broker, kind, event_tier, in_match,
@@ -1000,7 +1128,7 @@ func _build_card_hand() -> void:
 			int(entry["count"])],
 			Rect2(1166, 112 + i * 52, 108, 48), func():
 			selected_card_id = "" if selected_card_id == cid else cid
-			_rebuild_ui(), 16)
+			_rebuild_ui(), 16, _card_art_name(cid))
 	if pages > 1:
 		_button("換頁 %d/%d" % [hand_page + 1, pages],
 			Rect2(1166, 376, 108, 40), func():
@@ -1142,15 +1270,15 @@ func _update_fight() -> void:
 		var sp: Dictionary = chest_spawns[chest_spawn_idx]
 		var cid: int = chest_field.spawn(str(sp["grade"]), float(sp["at"]))
 		var pos: Vector2 = sp["pos"]
-		var b := _button("寶箱\n" + str(GRADE_NAMES.get(sp["grade"], "")),
-			Rect2(pos - Vector2(32, 32), Vector2(64, 64)), func():
+		var b := _button(str(GRADE_NAMES.get(sp["grade"], "")),
+			Rect2(pos - Vector2(38, 38), Vector2(76, 76)), func():
 			var r: Dictionary = chest_field.player_grab(cid, play_time)
 			if r["ok"]:
 				message = "搶到" + str(GRADE_NAMES.get(r["grade"], "寶箱")) + "！"
 			if chest_buttons.has(cid):
 				chest_buttons[cid].queue_free()
 				chest_buttons.erase(cid)
-			_refresh_message(), 15)
+			_refresh_message(), 14, "chest_" + str(sp["grade"]))
 		b.set_meta("keep_chest", true)
 		b.set_meta("spawn_at", float(sp["at"]))
 		chest_buttons[cid] = b
@@ -1273,7 +1401,8 @@ func _build_facility_ui() -> void:
 		"banker": "莊家廳", "farm": "農場", "fishing": "漁港",
 		"mine": "礦場", "shop": "商城", "bank": "銀行",
 		"temple": "神殿"}
-	_label(titles[screen], Vector2(24, 52), 30)
+	_icon_rect("icon_" + screen, Rect2(20, 44, 54, 54))
+	_label(titles[screen], Vector2(82, 52), 30)
 	if message != "":
 		var msg := _label(message, Vector2(300, 56), 19,
 			Color(1, 0.85, 0.55))
@@ -2614,8 +2743,17 @@ func _build_temple_ui() -> void:
 # ---------- Drawing ----------
 func _draw() -> void:
 	var night := str(state.get("period", "morning")) in ["dusk", "night", "midnight"]
+	var bg := _art(_bg_name())
+	if bg != null:
+		draw_texture_rect(bg, Rect2(0, 0, 1280, 720), false)
+	else:
+		draw_rect(Rect2(0, 0, 1280, 720),
+			Color(0.07, 0.09, 0.16) if night else Color(0.1, 0.14, 0.2))
+	# Readability veil + top status panel with gold trim.
 	draw_rect(Rect2(0, 0, 1280, 720),
-		Color(0.07, 0.09, 0.16) if night else Color(0.1, 0.14, 0.2))
+		Color(0.04, 0.03, 0.1, 0.34 if night else 0.22))
+	draw_rect(Rect2(0, 0, 1280, 50), Color(0.08, 0.06, 0.16, 0.88))
+	draw_line(Vector2(0, 50), Vector2(1280, 50), Color(0.9, 0.72, 0.38), 2)
 	# Weather particles above background.
 	var kind := Flow.particle_kind(str(state.get("weather", "sunny")))
 	var pcolor := Color(0.7, 0.85, 1, 0.7)
@@ -2624,7 +2762,26 @@ func _draw() -> void:
 	elif kind == "fog": pcolor = Color(0.85, 0.88, 0.92, 0.35)
 	elif kind == "lightning": pcolor = Color(0.85, 0.9, 1, 0.9)
 	for p in particles:
-		draw_circle(p["pos"], float(p["s"]), pcolor)
+		var ppos: Vector2 = p["pos"]
+		var psz := float(p["s"])
+		match kind:
+			"rain", "lightning":
+				draw_line(ppos, ppos + Vector2(-7, 22),
+					Color(0.65, 0.82, 1, 0.75), 2)
+			"leaves":
+				draw_circle(ppos, psz + 2.0, Color(0.55, 0.88, 0.45, 0.85))
+				draw_line(ppos + Vector2(-5, 3), ppos + Vector2(5, -3),
+					Color(0.35, 0.65, 0.3, 0.9), 2)
+			"fog":
+				draw_circle(ppos, psz * 7.0, Color(0.88, 0.9, 0.94, 0.10))
+			_:
+				draw_circle(ppos, psz, pcolor)
+				draw_line(ppos + Vector2(-psz * 2.4, 0),
+					ppos + Vector2(psz * 2.4, 0),
+					Color(1, 0.92, 0.65, 0.5), 1)
+				draw_line(ppos + Vector2(0, -psz * 2.4),
+					ppos + Vector2(0, psz * 2.4),
+					Color(1, 0.92, 0.65, 0.5), 1)
 	if screen == "arena":
 		_draw_arena()
 		if show_brokers and phase != "settle":
@@ -2696,8 +2853,9 @@ func _draw_arena() -> void:
 		Color(1, 0.92, 0.6))
 	# Battlefield frame + centre line.
 	var arena := Flow.ARENA_RECT
-	draw_rect(arena, Color(0.13, 0.17, 0.15))
-	draw_rect(arena, Color(0.45, 0.5, 0.45), false, 2)
+	draw_rect(arena, Color(0.1, 0.1, 0.14, 0.42))
+	draw_rect(arena, Color(0.9, 0.72, 0.38), false, 3)
+	draw_rect(arena.grow(-6), Color(1, 0.9, 0.6, 0.35), false, 1)
 	draw_line(Vector2(640, arena.position.y), Vector2(640, arena.end.y),
 		Color(1, 1, 1, 0.25), 2)
 	# 4x4 placement grids, one per side (cells never overlap).
@@ -2706,7 +2864,7 @@ func _draw_arena() -> void:
 			var cx: float = arena.position.x + 70.0 + float(gx) / 8.0 * (arena.size.x - 140.0)
 			var cy: float = arena.position.y + 60.0 + float(gy) / 3.0 * (arena.size.y - 120.0)
 			draw_rect(Rect2(cx - 56, cy - 50, 112, 100),
-				Color(1, 1, 1, 0.07), false, 1)
+				Color(1, 0.92, 0.7, 0.28), false, 1)
 	# Units from snapshot (bet phase: initial placement).
 	var units: Array = []
 	if phase == "bet":
