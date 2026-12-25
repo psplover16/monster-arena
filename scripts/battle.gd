@@ -15,6 +15,7 @@ const FamilySkills = preload("res://scripts/family_skills.gd")
 const Board = preload("res://scripts/board.gd")
 const Power = preload("res://scripts/power.gd")
 const RngStreams = preload("res://scripts/rng_streams.gd")
+const HiddenState = preload("res://scripts/hidden_state.gd")
 
 const DT := 0.05
 const TIMEOUT := 180.0
@@ -95,7 +96,7 @@ static func _cell_pos(side: int, cell: Vector2i) -> Vector2:
 	return Vector2(3.0 + CENTER_GAP + float(3 - cell.x), float(cell.y))
 
 static func _make_unit(monster: Dictionary, side: int, squad_id: int,
-		cell: Vector2i, board) -> Dictionary:
+		cell: Vector2i, board, hidden_state: String = "") -> Dictionary:
 	var squad: Dictionary = board.get_squad(squad_id)
 	var role := str(monster["role"])
 	var unit := {
@@ -135,6 +136,9 @@ static func _make_unit(monster: Dictionary, side: int, squad_id: int,
 		"joined_at": float(squad["joined_at"]),
 	}
 	FamilySkills.init_state(unit, 0.0)
+	# Hidden state applies for real in battle (SDD 15.1) even though
+	# the bookmaker odds never saw it.
+	HiddenState.apply_to_unit(unit, hidden_state)
 	return unit
 
 static func _output_ratio(unit: Dictionary) -> float:
@@ -160,7 +164,8 @@ static func _snapshot(units: Array, now: float) -> Dictionary:
 			"tier": str(u["tier"]), "count": int(u["count"]),
 			"pos": u["pos"], "hp": float(u["hp"]),
 			"max_hp": float(u["max_hp"]), "alive": bool(u["alive"]),
-			"synergy_bonus": float(u.get("synergy_bonus", 0.0))})
+			"synergy_bonus": float(u.get("synergy_bonus", 0.0)),
+			"hidden_state": str(u.get("hidden_state", ""))})
 	return {"at": now, "units": us}
 
 ## team entries: [{monster, cell}] per side. opts: seed, weather.
@@ -185,7 +190,7 @@ static func run_battle(team_a: Array, team_b: Array,
 			if not placed.get("ok", false):
 				continue
 			var unit := _make_unit(monster, side, int(placed["id"]), cell,
-				boards[side])
+				boards[side], str(entry.get("hidden_state", "")))
 			unit["attack_interval"] = float(unit["attack_interval"]) * interval_mult
 			unit["skill_damage_mult"] = float(opts.get("skill_damage_mult", 1.0))
 			unit["heal_mult_scale"] = float(opts.get("heal_mult_scale", 1.0))
@@ -376,7 +381,8 @@ static func _deal_damage(attacker: Dictionary, defender: Dictionary,
 		"counter_bonus": Power.counter_bonus(str(attacker["element"]),
 			str(defender["element"])),
 		"weather_bonus": Power.weather_bonus(str(attacker["element"]), weather),
-		"other_bonus": _atk_bonus(attacker, now),
+		"other_bonus": _atk_bonus(attacker, now)
+			+ HiddenState.damage_bonus(attacker),
 		"crit": bool(roll.get("crit", false)),
 		"crit_damage_pct": float(attacker["crit_damage_pct"]),
 		"defense": float(defender["def"])})
@@ -409,7 +415,7 @@ static func _apply_hp_loss(unit: Dictionary, amount: float, now: float,
 				"counter_bonus": Power.counter_bonus(str(unit["element"]),
 					str(v["element"])),
 				"weather_bonus": Power.weather_bonus(str(unit["element"]), weather),
-				"other_bonus": 0.0, "crit": false,
+				"other_bonus": HiddenState.damage_bonus(unit), "crit": false,
 				"crit_damage_pct": 150.0, "defense": float(v["def"])})
 			var actual := FamilySkills.apply_incoming(v, raw, now)
 			_apply_hp_loss(v, actual, now, events, boards, units, rng, weather)

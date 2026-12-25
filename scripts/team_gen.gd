@@ -8,6 +8,7 @@ extends RefCounted
 
 const Power = preload("res://scripts/power.gd")
 const Weather = preload("res://scripts/weather.gd")
+const HiddenState = preload("res://scripts/hidden_state.gd")
 
 const FAMILIES: Array = ["dragon", "deepsea", "goblin"]
 const TIERS: Array = ["weak", "lesser", "strong", "boss"]
@@ -39,12 +40,16 @@ static func generate_match(monsters: Array, params: Dictionary, streams,
 		if gap < best_gap:
 			best_gap = gap
 			best = candidate
-	return {
+	var match_data := {
 		"team_a": team_a, "team_b": best,
 		"power_a": power_a, "power_b": _team_power(best),
 		"weather": weather, "period": period,
 		"event_tier": event_tier, "squad_count": squad_total,
 	}
+	# Hidden states (SDD 15.1): 0-2 squads per team, on entries only,
+	# so bookmaker odds stay blind. Derived RNG, no stream shift.
+	HiddenState.roll_for_match(match_data, streams.master_seed, params)
+	return match_data
 
 static func _team_power(team: Array) -> float:
 	var total := 0.0

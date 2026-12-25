@@ -9,6 +9,7 @@ const Chest = preload("res://scripts/chest.gd")
 const TeamGen = preload("res://scripts/team_gen.gd")
 const Weather = preload("res://scripts/weather.gd")
 const RngStreams = preload("res://scripts/rng_streams.gd")
+const InfoBroker = preload("res://scripts/info_broker.gd")
 
 const VIEWPORT := Vector2i(1280, 720)
 const ARENA_RECT := Rect2(40, 84, 1120, 452)
@@ -131,8 +132,13 @@ static func sleep(state: Dictionary) -> Dictionary:
 	var out := state.duplicate(true)
 	out["day"] = int(out.get("day", 1)) + 1
 	out["day_seed"] = int(out.get("day_seed", 1)) + 1
-	var streams = RngStreams.new(int(out["day_seed"]) * 7919 + int(out["day"]))
-	out["weather"] = Weather.roll(streams.rng("weather"))
+	# Tomorrow dawn weather comes from the forecast truth sheet
+	# (info_broker.make_weather_schedule), so an honest bought
+	# forecast really comes true (SDD 15.2).
+	var schedule := InfoBroker.make_weather_schedule(
+		int(state.get("day_seed", 1)), str(state.get("period", "morning")),
+		str(state.get("weather", "sunny")))
+	out["weather"] = str(schedule["tomorrow"][0]["weather"])
 	out["period"] = "dawn"
 	out["action_points"] = 7
 	return out

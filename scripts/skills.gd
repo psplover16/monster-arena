@@ -102,6 +102,9 @@ static func _basic(unit: Dictionary, units: Array) -> Dictionary:
 ## Skill AI decision (SDD 5.2). Returns
 ## {action: skill|attack|none, target_id, center, dir}.
 static func decide(unit: Dictionary, units: Array, now: float) -> Dictionary:
+	# Skill sealed (hidden state, SDD 15.1): basic attacks only.
+	if bool(unit.get("hidden_sealed", false)):
+		return _basic(unit, units)
 	var state: Dictionary = unit["skill_state"]
 	var shape := str(state["shape"])
 	var pos: Vector2 = unit["pos"]

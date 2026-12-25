@@ -13,6 +13,7 @@ const MonsterData = preload("res://scripts/monster_data.gd")
 const Balance = preload("res://scripts/balance.gd")
 const RngStreams = preload("res://scripts/rng_streams.gd")
 const SpriteView = preload("res://scripts/sprite_view.gd")
+const InfoBroker = preload("res://scripts/info_broker.gd")
 
 const FAMILY_COLORS := {"dragon": Color(0.95, 0.45, 0.25),
 	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4)}
@@ -51,6 +52,13 @@ var chest_spawn_idx := 0
 var settle_text := ""
 var streams = null
 var match_seed := 1
+# Info brokers (Batch B): session holds purchases for post-match /
+# period-switch reveal; roster refreshes daily. No reputation kept.
+var broker_session = null
+var brokers_today: Array = []
+var broker_day := -1
+var show_brokers := false
+var info_reports: Array = []  # recent "【name・kind】text" strings
 
 var ui_layer: Control
 
@@ -62,6 +70,7 @@ func _ready() -> void:
 	monsters = MonsterData.load_from("res://data/monsters.json")["monsters"]
 	params = Balance.load_from("res://config/balance.cfg")["params"]
 	tutorial = Flow.tutorial_state(bool(state.get("tutorial_done", false)))
+	broker_session = InfoBroker.new(params, int(state.get("day_seed", 1)))
 	ui_layer = Control.new()
 	ui_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -72,6 +81,8 @@ func _ready() -> void:
 	for a in args:
 		if a.begins_with("--autoshot-town="):
 			_autoshot_town(a.trim_prefix("--autoshot-town="))
+		elif a.begins_with("--autoshot-brokers="):
+			_autoshot_brokers(a.trim_prefix("--autoshot-brokers="))
 		elif a.begins_with("--autoshot="):
 			_autoshot(a.trim_prefix("--autoshot="))
 
@@ -83,6 +94,18 @@ func _autoshot(path: String) -> void:
 	await get_tree().create_timer(0.6).timeout
 	var img := get_viewport().get_texture().get_image()
 	img.save_png(path)
+	print("AUTOSHOT saved ", path)
+	get_tree().quit()
+
+func _autoshot_brokers(path: String) -> void:
+	# Verification screenshot: arena broker panel with one report.
+	enter_arena()
+	show_brokers = true
+	if not brokers_today.is_empty():
+		_buy_info(brokers_today[0], "hidden_state")
+	_rebuild_ui()
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(path)
 	print("AUTOSHOT saved ", path)
 	get_tree().quit()
 
@@ -217,10 +240,17 @@ func _build_town_ui() -> void:
 			_rebuild_ui())
 	_button("睡覺", Rect2(1120, 640, 136, 52), func():
 		state = Flow.sleep(state)
+		broker_day = -1  # new day, new broker roster
+		var weather_line := ""
+		if broker_session != null:
+			weather_line = broker_session.check_weather_reveal(
+				"tomorrow", "dawn", str(state["weather"]))
 		SaveGame.save_to(SaveGame.DEFAULT_PATH, state)
 		_init_particles()
 		message = "睡了一覺，第 %d 天，天氣 %s" % [int(state["day"]),
 			Flow.WEATHER_NAMES.get(str(state["weather"]), "")]
+		if weather_line != "":
+			message += "\n" + weather_line
 		_rebuild_ui())
 
 func _build_help() -> void:
@@ -253,7 +283,16 @@ func enter_arena() -> void:
 	new_match()
 	_rebuild_ui()
 
+func _refresh_brokers() -> void:
+	if broker_day != int(state.get("day", 1)):
+		broker_day = int(state.get("day", 1))
+		brokers_today = InfoBroker.brokers_for_day(
+			int(state.get("day_seed", 1)), broker_day)
+
 func new_match() -> void:
+	_refresh_brokers()
+	show_brokers = false
+	info_reports = []
 	match_seed = int(state.get("day_seed", 1)) * 100003 + rng.randi_range(1, 99999)
 	streams = RngStreams.new(match_seed)
 	match_data = TeamGen.generate_match(monsters, params, streams, 1)
@@ -306,6 +345,10 @@ func _build_arena_ui() -> void:
 		_button("回城鎮", Rect2(196, 650, 140, 48), func():
 			screen = "town"
 			_rebuild_ui())
+		_button("情報販子（%d位）" % brokers_today.size(),
+			Rect2(352, 650, 200, 48), func():
+			show_brokers = true
+			_rebuild_ui(), 22)
 	elif phase == "fight":
 		_build_ticket_row()
 		speed_button = _button("速度 x%.0f" % play_speed,
@@ -313,16 +356,99 @@ func _build_arena_ui() -> void:
 			play_speed = 1.0 if play_speed >= 4.0 else play_speed * 2.0
 			if speed_button != null:
 				speed_button.text = "速度 x%.0f" % play_speed)
+		_button("情報販子", Rect2(1140, 444, 120, 44), func():
+			show_brokers = true
+			_rebuild_ui(), 20)
 		_button("退出比賽", Rect2(1140, 556, 120, 52), func():
 			_exit_match(), 22)
 	else:  # settle
-		_label(settle_text, Vector2(140, 566), 24, Color(1, 0.95, 0.7))
+		var settle_label := _label(settle_text, Vector2(90, 548), 20,
+			Color(1, 0.95, 0.7))
+		settle_label.size = Vector2(1100, 96)
+		settle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_button("下一場", Rect2(420, 650, 200, 52), func():
 			new_match()
 			_rebuild_ui(), 24)
 		_button("回城鎮", Rect2(650, 650, 200, 52), func():
 			screen = "town"
 			_rebuild_ui(), 24)
+	if show_brokers and phase != "settle":
+		_build_broker_panel()
+
+## Broker panel inside the arena (SDD 15.2): today's 1-3 brokers with
+## looks + per-kind prices; buying costs gold, never action points.
+## Prices rise x1.5 in-match. Bought forecasts stay side by side,
+## labelled by broker name.
+func _build_broker_panel() -> void:
+	var in_match := phase == "fight"
+	_label("情報販子（鬥獸場內買情報不耗行動點%s）" % \
+		("・賽中加價1.5倍" if in_match else ""),
+		Vector2(84, 100), 24, Color(1, 0.92, 0.6))
+	_button("關閉", Rect2(1090, 96, 110, 44), func():
+		show_brokers = false
+		_rebuild_ui(), 22)
+	for i in brokers_today.size():
+		var broker: Dictionary = brokers_today[i]
+		var y := 152 + i * 62
+		_label("%s\n%s" % [broker["name"], broker["look"]],
+			Vector2(84, y), 19, broker["color"])
+		for k in InfoBroker.KINDS.size():
+			var kind: String = InfoBroker.KINDS[k]
+			var price := InfoBroker.price_for(broker, kind, 1, in_match,
+				params)
+			var label_text := "%s\n%d金幣" % [
+				InfoBroker.KIND_NAMES[kind], price]
+			if kind == "npc_hand":
+				label_text = "NPC手牌\n未開放"
+			_button(label_text, Rect2(330 + k * 176, y, 166, 54), func():
+				_buy_info(broker, kind), 18)
+	var report_y := 152 + brokers_today.size() * 62 + 12
+	var sheets: Array = broker_session.forecast_sheets()
+	if sheets.size() >= 2:
+		# Two bought forecasts side by side, labelled, never overwritten.
+		for si in mini(2, sheets.size()):
+			var sheet_label := _label("【%s的天氣預報】\n%s" % [
+				sheets[si]["broker_name"], sheets[si]["text"]],
+				Vector2(84 + si * 580, report_y), 16,
+				Color(0.8, 0.92, 1))
+			sheet_label.size = Vector2(560, 110)
+			sheet_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	elif not info_reports.is_empty():
+		var report_label := _label(info_reports[info_reports.size() - 1],
+			Vector2(84, report_y), 17, Color(0.85, 0.95, 0.85))
+		report_label.size = Vector2(1110, 120)
+		report_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+func _buy_info(broker: Dictionary, kind: String) -> void:
+	var context := {
+		"match_data": match_data,
+		"schedule": InfoBroker.make_weather_schedule(
+			int(state.get("day_seed", 1)),
+			str(state.get("period", "morning")),
+			str(state.get("weather", "sunny"))),
+		"npc_available": false, "npc_hands": [],
+	}
+	var r: Dictionary = broker_session.buy(broker, kind, 1,
+		phase == "fight", betting.balance, context)
+	if r["ok"]:
+		betting.balance -= int(r["price"])
+		if phase == "bet":
+			state["gold"] = betting.balance
+			state["total_assets"] = betting.balance
+			SaveGame.save_to(SaveGame.DEFAULT_PATH, state)
+		info_reports.append("【%s・%s】%s" % [broker["name"],
+			InfoBroker.KIND_NAMES[kind], r["report_text"]])
+		message = "向%s買了%s情報，花了 %d 金幣" % [broker["name"],
+			InfoBroker.KIND_NAMES[kind], int(r["price"])]
+	else:
+		message = str(r.get("hint", "買情報失敗：" + str(r["error"])))
+	_rebuild_ui()
+
+func _reveal_suffix() -> String:
+	var lines: Array = broker_session.reveal_lines()
+	if lines.is_empty():
+		return ""
+	return "\n" + "\n".join(lines)
 
 func _current_snapshot() -> Dictionary:
 	if snapshots.is_empty():
@@ -518,6 +644,7 @@ func _exit_match() -> void:
 		int(opened["gold"]),
 		"＋道具%d件" % opened["items"].size() if opened["items"].size() > 0 else "",
 		betting.balance]
+	settle_text += _reveal_suffix()
 	message = ""
 	_rebuild_ui()
 
@@ -543,6 +670,7 @@ func _finish_match() -> void:
 		int(opened["gold"]),
 		"＋道具%d件" % opened["items"].size() if opened["items"].size() > 0 else "",
 		betting.balance]
+	settle_text += _reveal_suffix()
 	_rebuild_ui()
 
 # ---------- Drawing ----------
@@ -561,6 +689,10 @@ func _draw() -> void:
 		draw_circle(p["pos"], float(p["s"]), pcolor)
 	if screen == "arena":
 		_draw_arena()
+		if show_brokers and phase != "settle":
+			draw_rect(Rect2(60, 88, 1160, 462), Color(0.08, 0.1, 0.16, 0.96))
+			draw_rect(Rect2(60, 88, 1160, 462), Color(0.85, 0.7, 0.35),
+				false, 2)
 	if message != "" and screen == "arena":
 		draw_string(get_theme_default_font(), Vector2(40, 545), message,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 0.85, 0.55))
