@@ -24,6 +24,43 @@ const SELF_SHIELD_SECONDS := 4.0
 const TEAM_BUFF_ATK := 0.10  # provisional (SDD §17)
 const TEAM_BUFF_SECONDS := 5.0
 const HEAL_MULT := 1.4  # calibrated, see balance.cfg [skills]
+## Playtest fix: living squads keep at least this grid distance so
+## representative icons / cells never overlap on screen (melee range
+## is 1.0, so 0.55 separation never pushes attackers out of range).
+const MIN_UNIT_DIST := 0.55
+const ARENA_MIN := Vector2(0.0, 0.0)
+const ARENA_MAX := Vector2(8.0, 3.0)
+
+## Push living units apart to MIN_UNIT_DIST (deterministic pairwise
+## relaxation, clamped to the arena grid). Dead units are ignored.
+static func separate_positions(units: Array) -> void:
+	for _iter in 24:
+		var moved := false
+		for i in units.size():
+			if not units[i].get("alive", true):
+				continue
+			for j in range(i + 1, units.size()):
+				if not units[j].get("alive", true):
+					continue
+				var a: Vector2 = units[i]["pos"]
+				var b: Vector2 = units[j]["pos"]
+				var delta := b - a
+				var dist := delta.length()
+				if dist >= MIN_UNIT_DIST:
+					continue
+				var dir: Vector2
+				if dist > 0.0001:
+					dir = delta / dist
+				else:
+					# Coincident: deterministic spread by pair index.
+					var ang := float(i * 7 + j * 13) * 2.399963
+					dir = Vector2(cos(ang), sin(ang))
+				var push := (MIN_UNIT_DIST - dist) * 0.5 + 0.0005
+				units[i]["pos"] = (a - dir * push).clamp(ARENA_MIN, ARENA_MAX)
+				units[j]["pos"] = (b + dir * push).clamp(ARENA_MIN, ARENA_MAX)
+				moved = true
+		if not moved:
+			break
 
 static func check_outcome(units: Array, now: float,
 		timeout: float) -> Dictionary:
@@ -165,6 +202,7 @@ static func run_battle(team_a: Array, team_b: Array,
 	var now := 0.0
 	var outcome := {"finished": false, "winner": -1, "reason": ""}
 	while now <= TIMEOUT:
+		separate_positions(units)
 		if record and now >= next_snapshot:
 			snapshots.append(_snapshot(units, now))
 			next_snapshot = now + 0.5
@@ -211,6 +249,7 @@ static func run_battle(team_a: Array, team_b: Array,
 				continue
 			_unit_act(unit, units, by_id, pending, rng, weather, now, events,
 				boards)
+		separate_positions(units)
 		now += DT
 	outcome = check_outcome(units, minf(now, TIMEOUT), TIMEOUT)
 	return {

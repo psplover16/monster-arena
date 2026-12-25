@@ -12,6 +12,7 @@ const TeamGen = preload("res://scripts/team_gen.gd")
 const MonsterData = preload("res://scripts/monster_data.gd")
 const Balance = preload("res://scripts/balance.gd")
 const RngStreams = preload("res://scripts/rng_streams.gd")
+const SpriteView = preload("res://scripts/sprite_view.gd")
 
 const FAMILY_COLORS := {"dragon": Color(0.95, 0.45, 0.25),
 	"deepsea": Color(0.25, 0.6, 0.95), "goblin": Color(0.45, 0.85, 0.4)}
@@ -55,7 +56,7 @@ func _ready() -> void:
 	var loaded := SaveGame.load_from(SaveGame.DEFAULT_PATH)
 	state = loaded["state"]
 	monsters = MonsterData.load_from("res://data/monsters.json")["monsters"]
-	params = Balance.load_from("res://config/balance.cfg")
+	params = Balance.load_from("res://config/balance.cfg")["params"]
 	tutorial = Flow.tutorial_state(bool(state.get("tutorial_done", false)))
 	ui_layer = Control.new()
 	ui_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -116,6 +117,10 @@ func _process(delta: float) -> void:
 
 # ---------- UI construction ----------
 func _clear_ui() -> void:
+	ticket_labels.clear()
+	ticket_buttons.clear()
+	top_bar_label = null
+	speed_button = null
 	for c in ui_layer.get_children():
 		if c.has_meta("keep_chest"):
 			continue
@@ -139,6 +144,8 @@ func _button(text: String, rect: Rect2, callable: Callable,
 	b.position = rect.position
 	b.size = rect.size
 	b.add_theme_font_size_override("font_size", size_px)
+	# Fire on press-down, not release: instant response (playtest fix).
+	b.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	b.pressed.connect(callable)
 	ui_layer.add_child(b)
 	return b
@@ -155,11 +162,17 @@ func _rebuild_ui() -> void:
 		_build_tutorial()
 	queue_redraw()
 
-func _build_top_bar() -> void:
+func _top_bar_text() -> String:
 	var bar := Flow.top_bar_model(state)
-	_label("金幣 %d　總資產 %d　行動點 %d　第%d天 %s %s　身分：%s" % [
-		bar["gold"], bar["total_assets"], bar["action_points"], bar["day"],
-		bar["period_name"], bar["weather_name"], bar["title"]],
+	var gold := int(bar["gold"])
+	if screen == "arena" and phase == "fight" and betting != null:
+		gold = betting.balance  # live balance incl. instant cashout
+	return "金幣 %d　總資產 %d　行動點 %d　第%d天 %s %s　身分：%s" % [
+		gold, gold, bar["action_points"], bar["day"],
+		bar["period_name"], bar["weather_name"], bar["title"]]
+
+func _build_top_bar() -> void:
+	top_bar_label = _label(_top_bar_text(),
 		Vector2(24, 14), 20, Color(1, 0.92, 0.6))
 	_button("說明", Rect2(1150, 8, 110, 40), func():
 		show_help = true
@@ -291,9 +304,13 @@ func _build_arena_ui() -> void:
 			_rebuild_ui())
 	elif phase == "fight":
 		_build_ticket_row()
-		_button("速度 x%.0f" % play_speed, Rect2(1140, 500, 120, 44), func():
+		speed_button = _button("速度 x%.0f" % play_speed,
+			Rect2(1140, 500, 120, 44), func():
 			play_speed = 1.0 if play_speed >= 4.0 else play_speed * 2.0
-			_rebuild_ui())
+			if speed_button != null:
+				speed_button.text = "速度 x%.0f" % play_speed)
+		_button("退出比賽", Rect2(1140, 556, 120, 52), func():
+			_exit_match(), 22)
 	else:  # settle
 		_label(settle_text, Vector2(140, 566), 24, Color(1, 0.95, 0.7))
 		_button("下一場", Rect2(420, 650, 200, 52), func():
@@ -337,6 +354,11 @@ func _live_win_rate() -> float:
 			"hp_frac": hp[1] / maxf(1.0, max_hp[1]),
 			"alive_frac": float(alive[1]) / maxf(1.0, float(total[1]))})
 
+func _ticket_label_text(t: Dictionary) -> String:
+	return "彩票 #%d 押%s 注金%d 賠率%.2f\n收手可拿 %d" % [t["id"],
+		"左隊" if t["side"] == 0 else "右隊", t["stake"], t["odds"],
+		t["cashout_amount"]]
+
 func _build_ticket_row() -> void:
 	var tickets: Array = betting.active_tickets()
 	if tickets.is_empty():
@@ -347,18 +369,53 @@ func _build_ticket_row() -> void:
 	for i in row.size():
 		var t: Dictionary = row[i]
 		var x := 40 + i * 300
-		_label("彩票 #%d 押%s 注金%d 賠率%.2f\n收手可拿 %d" % [t["id"],
-			"左隊" if t["side"] == 0 else "右隊", t["stake"], t["odds"],
-			t["cashout_amount"]], Vector2(x, 566), 20)
 		var tid := int(t["id"])
 		var tside := int(t["side"])
-		_button("收手", Rect2(x, 636, 160, 48), func():
-			var wr_now := _live_win_rate()
-			var r: Dictionary = betting.cashout(tid,
-				wr_now if tside == 0 else 1.0 - wr_now)
-			if r["ok"]:
-				message = "收手拿到 %d 金幣" % int(r["amount"])
-			_rebuild_ui(), 22)
+		ticket_labels[tid] = _label(_ticket_label_text(t),
+			Vector2(x, 566), 20)
+		ticket_buttons[tid] = _button("收手", Rect2(x, 636, 160, 48), func():
+			_cashout_now(tid, tside), 22)
+
+## Instant cashout: settle synchronously on press and update the
+## button / message / gold display in the same frame - no rebuild.
+func _cashout_now(tid: int, tside: int) -> void:
+	if phase != "fight":
+		return
+	var btn: Button = ticket_buttons.get(tid, null)
+	if btn != null:
+		if btn.disabled:
+			return
+		btn.disabled = true
+		btn.text = "收手中…"
+	var wr_now := _live_win_rate()
+	var r: Dictionary = betting.cashout(tid,
+		wr_now if tside == 0 else 1.0 - wr_now)
+	if r["ok"]:
+		message = "收手拿到 %d 金幣" % int(r["amount"])
+		if btn != null:
+			btn.text = "已收手 +%d" % int(r["amount"])
+	else:
+		message = "收手失敗：" + str(r.get("error", ""))
+		if btn != null:
+			btn.disabled = false
+			btn.text = "收手"
+	if top_bar_label != null:
+		top_bar_label.text = _top_bar_text()
+	queue_redraw()
+
+## Refresh cashout amounts in place (controls are never recreated
+## mid-fight, so presses cannot be swallowed by a rebuild).
+func _refresh_ticket_row() -> void:
+	if betting == null:
+		return
+	var row := Flow.ticket_row_model(betting.active_tickets(),
+		_live_win_rate(), params)
+	for t in row:
+		var lbl := ticket_labels.get(int(t["id"]), null) as Label
+		if lbl != null:
+			lbl.text = _ticket_label_text(t)
+	if top_bar_label != null:
+		top_bar_label.text = _top_bar_text()
 
 func place_bet_and_start(side: int) -> void:
 	if side >= 0:
@@ -425,11 +482,40 @@ func _update_fight() -> void:
 	if play_time >= float(battle_result["duration"]):
 		_finish_match()
 	elif int(play_time * 2.0) != int((play_time - 0.016 * play_speed) * 2.0):
-		# Refresh ticket cashout amounts twice per sim-second, keep chests.
-		_rebuild_ui()  # chest buttons survive via keep_chest meta
+		# Refresh cashout amounts twice per sim-second IN PLACE.
+		# Rebuilding here used to replace buttons under the player's
+		# finger and swallow/delay presses (playtest fix).
+		_refresh_ticket_row()
 
 func _refresh_message() -> void:
 	queue_redraw()
+
+## Exit mid-fight: unsettled tickets cash out at the current cashout
+## price, already-collected chests open as usual (Betting.exit_match).
+func _exit_match() -> void:
+	if phase != "fight":
+		return
+	phase = "settle"
+	for cid in chest_buttons.keys():
+		chest_buttons[cid].queue_free()
+	chest_buttons.clear()
+	var opened := Chest.open_all(chest_field.collected, 1, params,
+		streams.rng("chest_content"))
+	var exited: Dictionary = betting.exit_match(_live_win_rate(),
+		int(opened["gold"]))
+	state["gold"] = betting.balance
+	state["total_assets"] = betting.balance
+	var inv: Array = state.get("inventory", [])
+	inv.append_array(opened["items"])
+	state["inventory"] = inv
+	SaveGame.save_to(SaveGame.DEFAULT_PATH, state)
+	settle_text = "已退出比賽：未收手彩票照當下收手價結算 +%d，寶箱 %d 個開出 %d 金幣%s，目前金幣 %d" % [
+		int(exited["payout"]), chest_field.collected.size(),
+		int(opened["gold"]),
+		"＋道具%d件" % opened["items"].size() if opened["items"].size() > 0 else "",
+		betting.balance]
+	message = ""
+	_rebuild_ui()
 
 func _finish_match() -> void:
 	phase = "settle"
@@ -501,6 +587,13 @@ func _draw_arena() -> void:
 	draw_rect(arena, Color(0.45, 0.5, 0.45), false, 2)
 	draw_line(Vector2(640, arena.position.y), Vector2(640, arena.end.y),
 		Color(1, 1, 1, 0.25), 2)
+	# 4x4 placement grids, one per side (cells never overlap).
+	for gx in [0.0, 1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 8.0]:
+		for gy in 4:
+			var cx: float = arena.position.x + 70.0 + float(gx) / 8.0 * (arena.size.x - 140.0)
+			var cy: float = arena.position.y + 60.0 + float(gy) / 3.0 * (arena.size.y - 120.0)
+			draw_rect(Rect2(cx - 56, cy - 50, 112, 100),
+				Color(1, 1, 1, 0.07), false, 1)
 	# Units from snapshot (bet phase: initial placement).
 	var units: Array = []
 	if phase == "bet":
@@ -511,6 +604,8 @@ func _draw_arena() -> void:
 				var pos := Vector2(float(cell.x), float(cell.y)) if side == 0 \
 					else Vector2(5.0 + float(3 - cell.x), float(cell.y))
 				units.append({"side": side, "name": str(e["monster"]["name"]),
+					"monster_id": str(e["monster"]["id"]),
+					"tier": str(e["monster"].get("tier", "")),
 					"family": str(e["monster"]["family"]),
 					"count": int(e.get("count", 1)), "pos": pos,
 					"hp": 1.0, "max_hp": 1.0, "alive": true})
@@ -518,19 +613,47 @@ func _draw_arena() -> void:
 		var snap := _current_snapshot()
 		if not snap.is_empty():
 			units = snap["units"]
-	for u in units:
+	var anim_time := Time.get_ticks_msec() / 1000.0
+	for ui in units.size():
+		var u: Dictionary = units[ui]
 		if not u["alive"]:
 			continue
 		var gp: Vector2 = u["pos"]  # grid coords x 0..8, y 0..3
 		var px := arena.position.x + 70.0 + gp.x / 8.0 * (arena.size.x - 140.0)
 		var py := arena.position.y + 60.0 + gp.y / 3.0 * (arena.size.y - 120.0)
-		var col: Color = FAMILY_COLORS.get(str(u["family"]), Color.GRAY)
-		draw_circle(Vector2(px, py), 26, col)
-		draw_arc(Vector2(px, py), 26, 0, TAU, 32, Color.WHITE, 2)
-		draw_string(font, Vector2(px - 34, py - 32),
-			"%s×%d" % [str(u["name"]), int(u["count"])],
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
+		# Representative sprite (idle strip, right team flipped);
+		# missing art falls back to the family colour circle.
+		var tex := SpriteView.texture_for(str(u.get("monster_id", "")))
+		if tex != null:
+			var tier := str(u.get("tier", ""))
+			# <=64px: inside the 0.55-grid separation (~67px on
+			# screen) so sprites never overlap (playtest fix).
+			var size_px := 64.0 if tier == "boss" else \
+				(58.0 if tier == "strong" else 52.0)
+			var src := SpriteView.frame_rect(tex, anim_time,
+				ui * 3 + int(u["side"]) * 5)
+			var dest := Rect2(px - size_px / 2.0, py - size_px / 2.0 - 2.0,
+				size_px, size_px)
+			if int(u["side"]) == 1:
+				draw_set_transform(Vector2(px, 0), 0, Vector2(-1, 1))
+				draw_texture_rect_region(tex,
+					Rect2(-size_px / 2.0, dest.position.y, size_px, size_px),
+					src)
+				draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+			else:
+				draw_texture_rect_region(tex, dest, src)
+		else:
+			var col: Color = FAMILY_COLORS.get(str(u["family"]), Color.GRAY)
+			draw_circle(Vector2(px, py), 22, col)
+			draw_arc(Vector2(px, py), 22, 0, TAU, 32, Color.WHITE, 2)
+		# Name x count above, hp bar below; fixed offsets keep rows
+		# (110px apart) from overlapping each other.
+		var label := "%s×%d" % [str(u["name"]), int(u["count"])]
+		draw_string_outline(font, Vector2(px - 50, py - 38), label,
+			HORIZONTAL_ALIGNMENT_CENTER, 100, 14, 4, Color(0, 0, 0, 0.85))
+		draw_string(font, Vector2(px - 50, py - 38), label,
+			HORIZONTAL_ALIGNMENT_CENTER, 100, 14, Color.WHITE)
 		var frac := clampf(float(u["hp"]) / maxf(1.0, float(u["max_hp"])), 0, 1)
-		draw_rect(Rect2(px - 30, py + 30, 60, 7), Color(0.2, 0.2, 0.2))
-		draw_rect(Rect2(px - 30, py + 30, 60 * frac, 7),
+		draw_rect(Rect2(px - 26, py + 34, 52, 7), Color(0.2, 0.2, 0.2))
+		draw_rect(Rect2(px - 26, py + 34, 52 * frac, 7),
 			Color(0.4, 0.9, 0.4) if frac > 0.35 else Color(0.95, 0.4, 0.35))

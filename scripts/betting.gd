@@ -104,6 +104,34 @@ func cashout(ticket_id: int, win_rate: float) -> Dictionary:
 			return {"ok": true, "amount": amount}
 	return {"ok": false, "error": "ticket not found"}
 
+## Exit the match mid-fight (playtest ruling): every still-active
+## ticket cashes out immediately at the current cashout price (same
+## formula as instant cashout, side-adjusted); already-cashed tickets
+## are not paid again. Collected chest gold is added as-is. The match
+## is settled afterwards - no further cashout/settle/exit.
+func exit_match(win_rate_a: float, chest_gold: int = 0) -> Dictionary:
+	if settled:
+		return {"ok": false, "error": "already settled", "payout": 0,
+			"tickets_cashed": 0, "chest_gold": 0, "balance": balance}
+	settled = true
+	betting_open = false
+	var payout := 0
+	var cashed := 0
+	for t in _tickets:
+		if t["status"] != "active":
+			continue
+		var wr := win_rate_a if int(t["side"]) == 0 else 1.0 - win_rate_a
+		var amount := cashout_price(int(t["stake"]), float(t["odds"]),
+			wr, params)
+		t["status"] = "exited"
+		t["cashout_amount"] = amount
+		payout += amount
+		cashed += 1
+	balance += payout + chest_gold
+	return {"ok": true, "payout": payout, "tickets_cashed": cashed,
+		"chest_gold": chest_gold, "balance": balance,
+		"steps": ["tickets_at_cashout_price", "chests"]}
+
 ## winner: 0 / 1, or -1 draw (stake refunded). Win pays stake x odds.
 func settle(winner: int) -> Dictionary:
 	if settled:

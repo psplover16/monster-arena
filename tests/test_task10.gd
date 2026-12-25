@@ -48,3 +48,10 @@ func run(h) -> void:
 	# Element chart text present (demo counter fire>wood, full note)
 	h.check(Flow.element_chart_text().contains("水剋火"), "T10 element chart water>fire")
 	h.check(Flow.element_chart_text().contains("火剋木"), "T10 element chart demo fire>wood")
+	# Regression (2026-12-25 chest bug): main.gd must unwrap ["params"]
+	# from Balance.load_from, else every params.get falls back to
+	# defaults and chest_drop_* defaults to 0.0 = no chests in UI.
+	var main_src := FileAccess.get_file_as_string("res://scripts/main.gd")
+	h.check(main_src.contains(
+		"Balance.load_from(\"res://config/balance.cfg\")[\"params\"]"),
+		"T10 main.gd unwraps balance params (chest drop regression)")

@@ -1,0 +1,134 @@
+{
+ "abyss_lord": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "adult_dragon": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "ancient_dragon": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "dragon_guard": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "dragon_knight": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "dragon_lancer": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "dragon_mage": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "dragon_scout": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "electric_eel": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "giant_crab": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_assassin": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_berserker": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_blade": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_blowgunner": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_shaman": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_shield": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_slinger": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_spearman": {
+  "frames": 8,
+  "source": "atlas-shoot-3072x384.png.b64"
+ },
+ "goblin_thief": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_warlord": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "goblin_wolf_rider": {
+  "frames": 8,
+  "source": "atlas-static-1536x192.webp.b64"
+ },
+ "hermit_crab": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "jellyfish": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "kraken_young": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "lava_lizard": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "murloc": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "murloc_hunter": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "orca_warrior": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "sea_snake": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "sea_witch": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "wyvern": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "wyvern_bat": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ },
+ "young_dragon": {
+  "frames": 8,
+  "source": "atlas-idle-3072x384.png.b64"
+ }
+}
