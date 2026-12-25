@@ -58,3 +58,19 @@
 - 按鈕即時回應：所有按鈕改按下即觸發（ACTION_MODE_BUTTON_PRESS）；戰鬥中不再每 0.5 秒整批重建 UI（舊作法會把按鈕換掉、吞掉按下），彩票收手金額原地刷新；收手按下同步結算，按鈕立即顯示「已收手 +金額」、訊息與頂部金幣同幀更新。
 - 退出比賽按鈕：戰鬥中右側「退出比賽」，未收手彩票照當下收手價結算（與即時收手同公式）、已收手不重複付、已搶寶箱照常開箱入帳，結算後進結算畫面可下一場/回城鎮。
 - TDD：新增 `tests/test_playtest_fixes.gd` 17 項（分離/快照不重疊、按鈕接線、退出結算邊界），全測試見下方結果。
+
+## 完整原型批次進度（2026-12-25）
+- 原型第一段（Task 0–13）：100%
+- [x] Batch A 美術整合 100%
+- [ ] Batch B 待排
+- [ ] Batch C 待排
+- [ ] Batch D 待排
+- [ ] Batch E 待排
+- [ ] Batch F 待排
+
+### Batch A 美術整合（2026-12-25）
+- 匯入 skill_show Demo 三家族（dragon／deepsea／goblin）33 隻 idle sprite 取代戰場色圓：`scripts/import_sprites.py` 自動解碼 `.png.b64` 圖集（384 格）、依怪物名稱與 `data/monsters.json` 逐隻核對、縮至 128px/格橫條圖集（每隻 8 格）寫入 `assets/sprites/<monster_id>.png`（含 `manifest.json` 與 Godot `.import`），資產總量約 2.92MB（<30MB）。例外：哥布林槍手無 idle 圖集，用 shoot 圖集；哥布林馴狼者為 webp static 圖集（192 格）。
+- `scripts/sprite_view.gd`：monster id→貼圖對照表（33 種）、貼圖快取、idle 動畫幀計算（8fps、依單位錯相）；缺圖回傳 null，戰場 fallback 家族色圓。
+- 戰場代表圖顯示正式 sprite（右隊水平翻轉、依 tier 52–64px），名稱×數量與血條兩段繪製在 sprite 之上不被遮擋；下注階段排陣同樣顯示 sprite。
+- TDD：新增 `tests/test_batch_a_sprites.gd` 337 項（33 種對照完整、貼圖檔存在可解碼可載入、幀界、總量 <30MB、缺圖 fallback），`tests/run_all.gd` 全跑 778 PASS／0 FAIL，exit code 0。
+- 截圖驗證：`screenshots/arena_sprites.png`（戰鬥中雙方 sprite、右隊翻轉、名稱血條可讀）。

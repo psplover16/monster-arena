@@ -42,6 +42,10 @@ var play_time := 0.0
 var play_speed := 2.0
 var chest_field = null
 var chest_buttons: Dictionary = {}  # chest id -> Button
+var ticket_labels: Dictionary = {}  # ticket id -> Label
+var ticket_buttons: Dictionary = {}  # ticket id -> Button
+var top_bar_label: Label = null
+var speed_button: Button = null
 var chest_spawns: Array = []  # {at, grade, pos}
 var chest_spawn_idx := 0
 var settle_text := ""
@@ -381,7 +385,7 @@ func _build_ticket_row() -> void:
 func _cashout_now(tid: int, tside: int) -> void:
 	if phase != "fight":
 		return
-	var btn: Button = ticket_buttons.get(tid, null)
+	var btn := ticket_buttons.get(tid, null) as Button
 	if btn != null:
 		if btn.disabled:
 			return
@@ -614,6 +618,7 @@ func _draw_arena() -> void:
 		if not snap.is_empty():
 			units = snap["units"]
 	var anim_time := Time.get_ticks_msec() / 1000.0
+	var labels: Array = []  # drawn after sprites so names stay readable
 	for ui in units.size():
 		var u: Dictionary = units[ui]
 		if not u["alive"]:
@@ -646,14 +651,20 @@ func _draw_arena() -> void:
 			var col: Color = FAMILY_COLORS.get(str(u["family"]), Color.GRAY)
 			draw_circle(Vector2(px, py), 22, col)
 			draw_arc(Vector2(px, py), 22, 0, TAU, 32, Color.WHITE, 2)
-		# Name x count above, hp bar below; fixed offsets keep rows
-		# (110px apart) from overlapping each other.
-		var label := "%s×%d" % [str(u["name"]), int(u["count"])]
-		draw_string_outline(font, Vector2(px - 50, py - 38), label,
+		labels.append({"px": px, "py": py,
+			"text": "%s×%d" % [str(u["name"]), int(u["count"])],
+			"frac": clampf(float(u["hp"]) / maxf(1.0, float(u["max_hp"])),
+				0, 1)})
+	# Name x count above, hp bar below; fixed offsets keep rows
+	# (110px apart) from overlapping each other.
+	for lb in labels:
+		var px: float = lb["px"]
+		var py: float = lb["py"]
+		draw_string_outline(font, Vector2(px - 50, py - 38), lb["text"],
 			HORIZONTAL_ALIGNMENT_CENTER, 100, 14, 4, Color(0, 0, 0, 0.85))
-		draw_string(font, Vector2(px - 50, py - 38), label,
+		draw_string(font, Vector2(px - 50, py - 38), lb["text"],
 			HORIZONTAL_ALIGNMENT_CENTER, 100, 14, Color.WHITE)
-		var frac := clampf(float(u["hp"]) / maxf(1.0, float(u["max_hp"])), 0, 1)
+		var frac: float = lb["frac"]
 		draw_rect(Rect2(px - 26, py + 34, 52, 7), Color(0.2, 0.2, 0.2))
 		draw_rect(Rect2(px - 26, py + 34, 52 * frac, 7),
 			Color(0.4, 0.9, 0.4) if frac > 0.35 else Color(0.95, 0.4, 0.35))
