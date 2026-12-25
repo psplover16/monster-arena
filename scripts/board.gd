@@ -23,7 +23,9 @@ func place(monster: Dictionary, cell: Vector2i, opts: Dictionary = {}) -> Dictio
 	for s in _squads.values():
 		if s["alive"]:
 			alive_squads += 1
-	if alive_squads >= MAX_SQUADS:
+	# Summons bypass the 10-squad placement cap; the 16-cell grid is
+	# their limit (SDD 7.2: 10 goblin squads may each summon).
+	if alive_squads >= MAX_SQUADS and not bool(opts.get("bypass_squad_cap", false)):
 		return {"ok": false, "error": "board already has 10 squads"}
 	var tier: String = str(monster.get("tier", "weak"))
 	var occupied: Array = [cell]
@@ -37,7 +39,7 @@ func place(monster: Dictionary, cell: Vector2i, opts: Dictionary = {}) -> Dictio
 			return {"ok": false, "error": "cell out of 4x4 board: %s" % str(c)}
 		if _cells.has(c):
 			return {"ok": false, "error": "cell occupied: %s" % str(c)}
-	var count := int(SQUAD_COUNT.get(tier, 1))
+	var count := int(opts.get("count", int(SQUAD_COUNT.get(tier, 1))))
 	var unit_hp := float(monster.get("hp", 1))
 	var id := _next_id
 	_next_id += 1
@@ -51,6 +53,7 @@ func place(monster: Dictionary, cell: Vector2i, opts: Dictionary = {}) -> Dictio
 		"cells": occupied.duplicate(),
 		"count": count,
 		"max_count": count,
+		"full_count": int(SQUAD_COUNT.get(tier, 1)),
 		"unit_hp": unit_hp,
 		"hp": unit_hp * float(count),
 		"max_hp": unit_hp * float(count),
@@ -93,7 +96,7 @@ func output_ratio(id: int) -> float:
 	var squad: Dictionary = _squads.get(id, {})
 	if squad.is_empty() or int(squad["max_count"]) == 0:
 		return 0.0
-	return float(alive_count(id)) / float(squad["max_count"])
+	return float(alive_count(id)) / float(squad.get("full_count", squad["max_count"]))
 
 func _in_synergy(squad: Dictionary, now: float) -> bool:
 	if not squad["alive"]:
@@ -139,3 +142,25 @@ func synergy_lines(id: int, now: float) -> int:
 
 func synergy_bonus(id: int, now: float) -> float:
 	return float(synergy_lines(id, now)) * 0.05
+
+
+func all_squads() -> Array:
+	return _squads.values()
+
+## Merge summoned units into an existing squad (SDD 6.1): new units join
+## at full HP; count capped at tier full count x2. Returns units added.
+func add_to_squad(id: int, add_count: int) -> int:
+	if not _squads.has(id) or add_count <= 0:
+		return 0
+	var squad: Dictionary = _squads[id]
+	if not squad["alive"]:
+		return 0
+	var cap := int(squad.get("full_count", squad["max_count"])) * 2
+	var added := mini(add_count, cap - int(squad["count"]))
+	if added <= 0:
+		return 0
+	squad["count"] = int(squad["count"]) + added
+	squad["max_count"] = maxi(int(squad["max_count"]), int(squad["count"]))
+	squad["hp"] = float(squad["hp"]) + float(added) * float(squad["unit_hp"])
+	squad["max_hp"] = float(squad["max_hp"]) + float(added) * float(squad["unit_hp"])
+	return added
